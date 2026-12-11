@@ -3,38 +3,60 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import net.dv8tion.jda.api.*;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.events.guild.member.GuildMemberJoinEvent;
+import net.dv8tion.jda.api.events.session.ReadyEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
+import net.dv8tion.jda.api.requests.GatewayIntent;
+import java.util.Properties;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
 public final class ZioPlugin extends JavaPlugin {
- private JDA discord;
+ private volatile JDA discord;
  private BukkitTask sampler;
  private volatile String status="Inicializando";
- @Override public void onEnable(){
-  sampler=getServer().getScheduler().runTaskTimer(this,()->status="Jogadores: "+getServer().getOnlinePlayers().size()+"/"+getServer().getMaxPlayers(),0L,100L);
-  getCommand("zio").setExecutor((sender,cmd,label,args)->{sender.sendMessage("Zio: "+status+" | Discord: "+(discord==null?"desativado":discord.getStatus()));return true;});
-  String token=System.getenv("ZIO_DISCORD_TOKEN");
-  java.util.Properties properties=new java.util.Properties();
-  java.io.File file=new java.io.File(getDataFolder(),"discord.properties");
-  if(file.isFile()){
-   try(var reader=java.nio.file.Files.newBufferedReader(file.toPath(),java.nio.charset.StandardCharsets.UTF_8)){
-    properties.load(reader);
-    if(token==null||token.isBlank()) token=properties.getProperty("token","").trim();
-   }catch(java.io.IOException|IllegalArgumentException e){getLogger().warning("Não foi possível ler discord.properties: "+e.getClass().getSimpleName());}
-  }
-  if(token==null||token.isBlank()){getLogger().warning("Discord desativado: configure discord.properties ou ZIO_DISCORD_TOKEN.");return;}
-  try{
-   discord=JDABuilder.createDefault(token).addEventListeners(new ListenerAdapter(){
-    @Override public void onSlashCommandInteraction(SlashCommandInteractionEvent event){
-     switch(event.getName()){
-      case "status","online" -> event.reply(status).setEphemeral(true).queue();
-      case "ping" -> event.reply("Gateway: "+event.getJDA().getGatewayPing()+" ms").setEphemeral(true).queue();
-     }
-    }
-   }).build();
-   discord.upsertCommand(Commands.slash("status","Estado do EtherCraft")).queue();
-   discord.upsertCommand(Commands.slash("online","Jogadores online")).queue();
-   discord.upsertCommand(Commands.slash("ping","Latência da Zio")).queue();
-  }catch(RuntimeException e){getLogger().warning("Falha ao iniciar Discord: "+e.getClass().getSimpleName());}
+ private volatile int online,max;
+ private volatile Properties config=new Properties();
+ private long nextCounter;
+ private volatile boolean stopping;
+ private String prop(String key,String fallback){return config.getProperty(key,fallback).trim();}
+ private boolean guildAllowed(String id){return prop("guild-id","").isEmpty()||prop("guild-id","").equals(id);}
+ private void send(JDA j,String id,String msg){
+  if(j==null||id.isBlank())return;
+  try{var c=j.getTextChannelById(id);if(c!=null&&guildAllowed(c.getGuild().getId()))c.sendMessage(msg).setAllowedMentions(java.util.Collections.emptyList()).queue(null,e->getLogger().warning("Falha no envio Discord: "+e.getClass().getSimpleName()));}catch(RuntimeException e){getLogger().warning("Canal Discord inválido ou indisponível");}
  }
- @Override public void onDisable(){if(sampler!=null)sampler.cancel();if(discord!=null){discord.shutdownNow();discord=null;}}
+ private void counter(JDA j,boolean offline){
+  String id=prop("counter-channel-id","");if(j==null||id.isBlank())return;
+  try{var c=j.getTextChannelById(id);if(c==null||!guildAllowed(c.getGuild().getId()))return;
+   String name=prop(offline?"counter-offline-format":"counter-format",offline?"🔴 Players_OFFLINE":"🟢 Players_ONLINE {online}/{max}").replace("{online}",Integer.toString(online)).replace("{max}",Integer.toString(max)).replace("/","／").replace(' ','-').toLowerCase(java.util.Locale.ROOT);
+   if(!name.equals(c.getName())&&name.length()<=100)c.getManager().setName(name).queue(null,e->getLogger().warning("Contador Discord: "+e.getClass().getSimpleName()));
+  }catch(RuntimeException e){getLogger().warning("Configuração do contador inválida");}
+ }
+ private void startDiscord(){
+  Properties p=new Properties();Path file=getDataFolder().toPath().resolve("discord.properties");
+  try{Files.createDirectories(file.getParent());if(Files.notExists(file))Files.writeString(file,"# Token privado\ntoken=\nchannel-id=\ncounter-channel-id=\nwelcome-channel-id=\nwelcome-enabled=true\nguild-id=\ncounter-update-seconds=60\n",StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+   try(var reader=Files.newBufferedReader(file,StandardCharsets.UTF_8)){p.load(reader);}
+  }catch(Exception e){getLogger().warning("Falha na leitura de discord.properties");return;}
+  config=p;String token=System.getenv("ZIO_DISCORD_TOKEN");if(token==null||token.isBlank())token=prop("token","");
+  if(token.isBlank()){getLogger().warning("Discord desativado: token ausente");return;}
+  stopping=false;nextCounter=0;
+  try{discord=JDABuilder.createDefault(token).enableIntents(GatewayIntent.GUILD_MEMBERS).addEventListeners(new ListenerAdapter(){
+   @Override public void onReady(ReadyEvent e){if(stopping)return;var j=e.getJDA();j.upsertCommand(Commands.slash("status","Estado do EtherCraft")).queue();j.upsertCommand(Commands.slash("online","Jogadores online")).queue();j.upsertCommand(Commands.slash("ping","Latência da Zio")).queue();send(j,prop("channel-id",""),"🟢 Zio online!");}
+   @Override public void onGuildMemberJoin(GuildMemberJoinEvent e){if(!stopping&&guildAllowed(e.getGuild().getId())&&Boolean.parseBoolean(prop("welcome-enabled","true"))&&!e.getUser().isBot())send(e.getJDA(),prop("welcome-channel-id",""),"Bem-vindo ao EtherCraft, "+e.getUser().getEffectiveName()+"!");}
+   @Override public void onSlashCommandInteraction(SlashCommandInteractionEvent e){if(stopping||e.getGuild()==null||!guildAllowed(e.getGuild().getId()))return;switch(e.getName()){case "status","online"->e.reply(status).setEphemeral(true).queue();case "ping"->e.reply("Gateway: "+e.getJDA().getGatewayPing()+" ms").setEphemeral(true).queue();}}
+  }).build();}catch(RuntimeException e){getLogger().warning("Falha Discord: "+e.getClass().getSimpleName());}
+ }
+ @Override public void onEnable(){
+  startDiscord();
+  sampler=getServer().getScheduler().runTaskTimer(this,()->{online=getServer().getOnlinePlayers().size();max=getServer().getMaxPlayers();status="Jogadores: "+online+"/"+max;long now=System.currentTimeMillis();JDA j=discord;if(j!=null&&j.getStatus()==JDA.Status.CONNECTED&&now>=nextCounter){long seconds=60;try{seconds=Math.max(60,Math.min(86400,Long.parseLong(prop("counter-update-seconds","60"))));}catch(NumberFormatException ignored){}nextCounter=now+seconds*1000;counter(j,false);}},0L,100L);
+  getCommand("zio").setExecutor((sender,cmd,label,args)->{String sub=args.length==0?"status":args[0].toLowerCase(java.util.Locale.ROOT);switch(sub){
+   case "status","online"->sender.sendMessage("Zio: "+status+" | Discord: "+(discord==null?"desativado":discord.getStatus()));
+   case "ping"->sender.sendMessage(discord==null?"Discord desativado":"Gateway: "+discord.getGatewayPing()+" ms");
+   case "reload"->{if(!sender.hasPermission("ziobot.admin")){sender.sendMessage("Sem permissão");break;}stopDiscord(false);startDiscord();sender.sendMessage("Configuração recarregada; aguarde conexão.");}
+   case "falar"->{if(!sender.hasPermission("ziobot.admin")){sender.sendMessage("Sem permissão");break;}if(args.length<2){sender.sendMessage("/zio falar <mensagem>");break;}send(discord,prop("channel-id",""),String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage("Envio solicitado.");}
+   default->sender.sendMessage("/zio status | online | ping | reload | falar");
+  }return true;});
+ }
+ private void stopDiscord(boolean offline){stopping=true;JDA j=discord;discord=null;if(j!=null){if(offline){send(j,prop("channel-id",""),"🔴 Zio offline.");counter(j,true);}j.shutdown();}}
+ @Override public void onDisable(){if(sampler!=null)sampler.cancel();stopDiscord(true);}
 }

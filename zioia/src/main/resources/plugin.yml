@@ -1,5 +1,5 @@
 name: ZioIA
-version: 0.2.1-TEST
+version: 0.3.0-TEST
 main: br.ethercraft.zioia.Engine
 api-version: '1.21'
 commands:

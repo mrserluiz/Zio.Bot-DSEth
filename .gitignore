@@ -1,0 +1,9 @@
+target/
+*.jar
+*.db*
+*.sqlite*
+.env
+.env.*
+config.yml
+secrets.yml
+logs/

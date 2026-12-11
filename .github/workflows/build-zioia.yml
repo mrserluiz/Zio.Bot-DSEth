@@ -1,4 +1,4 @@
-name: ZioIA 0.3.0 hybrid build
+name: ZioIA 0.4.0 knowledge build
 on:
   push:
     branches: [zioia-engine]
@@ -23,8 +23,8 @@ jobs:
           mkdir -p dist
           cp /tmp/llama/build/bin/llama-cli dist/
           cp /tmp/llama/LICENSE dist/llama.cpp-LICENSE
-          cp zioia/target/zioia-0.3.0-TEST.jar dist/
+          cp zioia/target/zioia-0.4.0-TEST.jar dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ZioIA-0.3.0-TEST
+          name: ZioIA-0.4.0-TEST
           path: dist/

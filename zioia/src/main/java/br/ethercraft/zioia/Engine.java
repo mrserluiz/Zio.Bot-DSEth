@@ -10,6 +10,26 @@ public final class Engine extends JavaPlugin {
  private volatile String state="Desativada";
  private volatile boolean enabled;
  private volatile boolean closing;
+ private final java.util.Map<String,String> facts=new java.util.LinkedHashMap<>();
+ private final java.util.Map<String,String> history=new java.util.LinkedHashMap<>(32,0.75f,true);
+ private final java.util.Map<String,String> cache=new java.util.LinkedHashMap<>(32,0.75f,true);
+ private long rulesHits,cacheHits,modelCalls;
+ private String norm(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}","").toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9 ]"," ").replaceAll(" +"," ").trim();}
+ private void loadFacts(){
+  facts.clear();facts.put("quem e voce","Sou a Zio, guia e assistente virtual do EtherCraft!");
+  facts.put("ip bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
+  facts.put("como entrar pelo bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
+  facts.put("site","https://mrserluiz.github.io/EtherCraft/");
+  Path file=getDataFolder().toPath().resolve("knowledge.properties");
+  try{if(!Files.exists(file))Files.writeString(file,"# Pergunta=Resposta oficial. Use perguntas normalizadas sem acentos.\\n".replace("\\n","\n"),java.nio.charset.StandardCharsets.UTF_8);
+   var props=new java.util.Properties();try(var reader=Files.newBufferedReader(file)){props.load(reader);}
+   for(String k:props.stringPropertyNames())if(facts.size()<200&&k.length()<200&&props.getProperty(k).length()<1500)facts.put(norm(k),props.getProperty(k));
+  }catch(Exception e){getLogger().warning("Knowledge: "+e);}
+  cache.clear();history.clear();
+ }
+ private void bounded(java.util.Map<String,String> map,String key,String value){map.put(key,value);while(map.size()>100)map.remove(map.keySet().iterator().next());}
+
+ private boolean contextSensitive(String p){return true;} // Cache de respostas generativas desativado até validação de privacidade.
  private String inspect(Path p){
   try{return p+" | existe="+Files.exists(p)+" | arquivo="+Files.isRegularFile(p)+" | leitura="+Files.isReadable(p)+" | execução="+Files.isExecutable(p)+(Files.isRegularFile(p)?" | bytes="+Files.size(p):"");}
   catch(Exception e){return p+" | "+e;}
@@ -27,10 +47,15 @@ public final class Engine extends JavaPlugin {
  @Override public void onEnable(){
   worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"ZioIA-inference");t.setDaemon(true);return t;});
   getDataFolder().mkdirs();
+  loadFacts();
+  getServer().getScheduler().runTaskTimer(this,()->{Process p=process;if(p!=null&&p.isAlive()&&(getServer().getTPS()[0]<18||getServer().getAverageTickTime()>60)){getLogger().warning("Inferência interrompida por carga do servidor.");p.destroyForcibly();}},20L,20L);
   getCommand("zioai").setExecutor((sender,cmd,label,args)->{
    String sub=args.length==0?"status":args[0];
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
    switch(sub){
+    case "conhecimento" -> {loadFacts();sender.sendMessage("Base local recarregada: "+facts.size()+" respostas.");}
+    case "esquecer" -> {history.remove(sender.getName());sender.sendMessage("Memória da sessão limpa.");}
+    case "metricas" -> sender.sendMessage("Java: "+rulesHits+" | Cache: "+cacheHits+" | Llama: "+modelCalls);
     case "status" -> sender.sendMessage("ZioIA: "+state+" | ativa="+enabled+" | ocupada="+busy.get());
     case "diagnostico" -> {
      sender.sendMessage("OS: "+System.getProperty("os.name")+" | CPU: "+Runtime.getRuntime().availableProcessors()+" | TPS: "+getServer().getTPS()[0]);
@@ -44,22 +69,34 @@ public final class Engine extends JavaPlugin {
     case "carregar" -> {if(!prepare(bin)||!Files.isRegularFile(model)||!gguf(model)){sender.sendMessage("Binário executável ou modelo ausente.");break;}enabled=true;state="Pronta para teste";sender.sendMessage("Inferência habilitada sob demanda.");}
     case "descarregar" -> {enabled=false;Process p=process;if(p!=null)p.destroyForcibly();state="Desativada";sender.sendMessage(state);}
     case "perguntar","benchmark" -> {
-     if(!enabled||closing){sender.sendMessage("Use /zioai carregar primeiro.");break;}
-     if(getServer().getTPS()[0]<19||getServer().getAverageTickTime()>50){sender.sendMessage("Servidor sob carga. Teste adiado.");break;}
      String prompt=sub.equals("benchmark")?"Responda em português: o que é Minecraft?":String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length));
      if(prompt.isBlank()||prompt.length()>1000){sender.sendMessage("Pergunta de 1 a 1000 caracteres.");break;}
+     String key=norm(prompt), user=sender.getName();
+     boolean bench=sub.equals("benchmark");
+     String direct=facts.get(key);
+     if(!bench&&direct!=null){rulesHits++;sender.sendMessage("Zio: "+direct);break;}
+     String previous=bench?"":history.getOrDefault(user,"");
+     String cached=previous.isEmpty()?cache.get(prompt):null;
+     if(!bench&&cached!=null){cacheHits++;sender.sendMessage("Zio: "+cached);break;}
+     if(!enabled||closing){sender.sendMessage("Use /zioai carregar primeiro.");break;}
+     if(getServer().getTPS()[0]<19||getServer().getAverageTickTime()>50){sender.sendMessage("Servidor sob carga. Teste adiado.");break;}
      if(!busy.compareAndSet(false,true)){sender.sendMessage("IA ocupada.");break;}
+     modelCalls++;
+     String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
+     if(context.length()>900)context=context.substring(0,900);
+     String fullPrompt="Você é a Zio, guia feminina do EtherCraft. Responda em português em até duas frases. Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
      sender.sendMessage("Inferência iniciada.");
      worker.submit(()->{Path out=null;Path err=null;Process p=null;String result;long start=System.nanoTime();
       try{out=Files.createTempFile(root,"inference-",".txt");err=Files.createTempFile(root,"stderr-",".txt");if(closing||!enabled)throw new IllegalStateException();
-       p=new ProcessBuilder(bin.toString(),"-m",model.toString(),"-t","1","-c","2048","-n","128","--temp","0.3","-p","Você é Zio, assistente do EtherCraft. Responda em português, brevemente. "+prompt,"-no-cnv","--no-display-prompt").redirectError(err.toFile()).redirectOutput(out.toFile()).start();process=p;
+       p=new ProcessBuilder(bin.toString(),"-m",model.toString(),"-t","1","-tb","1","-c","2048","-n","96","--temp","0.3","-p",fullPrompt,"-no-cnv","--no-display-prompt").redirectError(err.toFile()).redirectOutput(out.toFile()).start();process=p;
        if(closing||!enabled){p.destroyForcibly();throw new IllegalStateException();}
        if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
-      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->sender.sendMessage(msg));}catch(RuntimeException ignored){}
+      String answer=result;
+      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){bounded(history,user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(msg); });}catch(RuntimeException ignored){}
      });
     }
-    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark");
+    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas");
    }return true;
   });
  }

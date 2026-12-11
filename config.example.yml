@@ -1,0 +1,15 @@
+# Modelo ainda não consumido pelo plugin.
+discord:
+  token-env: ZIO_DISCORD_TOKEN
+  guild-id: ''
+  member-role: Membro
+  member-role-id: ''
+minecraft:
+  java-address: ''
+  bedrock-address: enx-cirion-13.enx.host
+  bedrock-port: 10091
+whatsapp:
+  invite-url: ''
+autonomy:
+  mode: observe
+  destructive-actions: false

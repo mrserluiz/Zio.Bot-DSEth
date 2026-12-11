@@ -1,0 +1,11 @@
+name: ZioBot-DSEth
+version: 0.3.0-SNAPSHOT
+main: br.ethercraft.zio.ZioPlugin
+api-version: '1.21'
+commands:
+  zio:
+    description: Estado da Zio
+    usage: /zio status
+permissions:
+  ziobot.admin:
+    default: op

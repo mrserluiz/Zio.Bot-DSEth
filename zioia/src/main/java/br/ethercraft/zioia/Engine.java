@@ -15,11 +15,13 @@ public final class Engine extends JavaPlugin {
  private void remember(String user,String value){bounded(history,user,value);if(persist)try{Path p=memoryPath(user);Files.createDirectories(p.getParent());Files.writeString(p,value);}catch(Exception e){getLogger().warning("Memória: "+e.getClass().getSimpleName());}}
  public java.util.concurrent.CompletableFuture<String> askOfficial(String question){
   var future=new java.util.concurrent.CompletableFuture<String>();
-  Runnable task=()->{String answer=facts.get(norm(question));if(answer!=null){future.complete(answer);return;}var entry=findArticle(question);future.complete(entry==null?"Não encontrei informação oficial.":entry.body()+" | Fonte: "+entry.source());};
+  Runnable task=()->{String answer=facts.get(norm(question));if(answer!=null){future.complete(answer);return;}var entry=findArticle(question);future.complete(entry==null?"Não encontrei informação oficial.":narrative(entry));};
   if(closing||question==null||question.length()>1000){future.complete("Consulta indisponível.");return future;}
   if(org.bukkit.Bukkit.isPrimaryThread())task.run();else try{getServer().getScheduler().runTask(this,task);}catch(Exception e){future.completeExceptionally(e);}return future.orTimeout(10,TimeUnit.SECONDS);
  }
- private Wiki.Entry findArticle(String question){String q=" "+norm(question)+" ";return wiki.entries.stream().filter(e->!norm(e.title()).isBlank()&&q.contains(" "+norm(e.title())+" ")).max(java.util.Comparator.comparingInt(e->e.title().length())).orElse(null);}
+ private Wiki.Entry findArticle(String question){return Narrative.find(question,wiki.entries);}
+ private String reply(String value){return org.bukkit.ChatColor.translateAlternateColorCodes('&',getConfig().getString("chat.prefix","&l&5Zio&f: "))+value;}
+ private String narrative(Wiki.Entry e){getLogger().info("Wiki: "+e.title()+" | "+e.source());return Narrative.answer(e);}
 
  private final AtomicBoolean busy=new AtomicBoolean();
  private volatile Process process;
@@ -32,7 +34,7 @@ public final class Engine extends JavaPlugin {
  private long rulesHits,cacheHits,modelCalls;
  private String norm(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}","").toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9 ]"," ").replaceAll(" +"," ").trim();}
  private void loadFacts(){
-  facts.clear();facts.put("quem e voce","Sou a Zio, guia e assistente virtual do EtherCraft!");
+  facts.clear();facts.put("quem e voce","Sou a Zio, guia destas terras!");
   facts.put("ip bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
   facts.put("como entrar pelo bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
   facts.put("site","https://mrserluiz.github.io/EtherCraft/");
@@ -74,7 +76,10 @@ public final class Engine extends JavaPlugin {
   getCommand("zioai").setExecutor((sender,cmd,label,args)->{
    String sub=args.length==0?"status":args[0];
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
+   if(!sub.equals("perguntar")&&!sub.equals("esquecer")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
    switch(sub){
+    case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
+    case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
     case "sincronizar" -> {syncWiki();sender.sendMessage("Sincronização solicitada.");}
     case "wiki" -> sender.sendMessage(wiki.status);
     case "conhecimento" -> {loadFacts();sender.sendMessage("Base local recarregada: "+facts.size()+" respostas.");}
@@ -98,10 +103,10 @@ public final class Engine extends JavaPlugin {
      String key=norm(prompt), user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
      boolean bench=sub.equals("benchmark");
      String direct=facts.get(key);
-     if(!bench&&direct!=null){rulesHits++;sender.sendMessage("Zio: "+direct);break;}
+     if(!bench&&direct!=null){rulesHits++;sender.sendMessage(reply(direct));break;}
      Wiki.Entry article=bench?null:findArticle(prompt);
-     if(article!=null){rulesHits++;sender.sendMessage("Zio: "+article.body()+" | Fonte: "+article.source());break;}
-     if(!bench&&(key.contains("ethercraft")||key.contains("servidor")||key.contains("dragao")||key.contains("dragoes"))){sender.sendMessage("Zio: Não encontrei informação oficial na Wiki sobre isso.");break;}
+     if(article!=null){rulesHits++;sender.sendMessage(reply(narrative(article)));break;}
+     if(!bench&&!key.equals("o que e minecraft")){sender.sendMessage(reply("Ainda não ouvi relatos confiáveis sobre isso, aventureiro."));break;}
      String previous=bench?"":recall(user);
      String cached=previous.isEmpty()?cache.get(prompt):null;
      if(!bench&&cached!=null){cacheHits++;sender.sendMessage("Zio: "+cached);break;}
@@ -111,8 +116,8 @@ public final class Engine extends JavaPlugin {
      modelCalls++;
      String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
      if(context.length()>900)context=context.substring(0,900);
-     String fullPrompt=personality+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
-     sender.sendMessage("Inferência iniciada.");
+     String fullPrompt=personality+" Fale como habitante do mundo, nunca mencione plugins, sistemas ou Wiki. "+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
+     if(bench)sender.sendMessage("Inferência iniciada.");
      worker.submit(()->{Path out=null;Path err=null;Process p=null;String result;long start=System.nanoTime();
       try{out=Files.createTempFile(root,"inference-",".txt");err=Files.createTempFile(root,"stderr-",".txt");if(closing||!enabled)throw new IllegalStateException();
        p=new ProcessBuilder(bin.toString(),"-m",model.toString(),"-t","1","-tb","1","-c","2048","-n","96","--temp","0.3","-p",fullPrompt,"-no-cnv","--no-display-prompt").redirectError(err.toFile()).redirectOutput(out.toFile()).start();process=p;
@@ -120,10 +125,10 @@ public final class Engine extends JavaPlugin {
        if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
       String answer=result;
-      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(msg); });}catch(RuntimeException ignored){}
+      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(bench?msg:reply(answer.startsWith("Falha")||answer.startsWith("Motor")||answer.startsWith("Tempo")||answer.equals("Resposta vazia.")?"Não consigo conversar agora, aventureiro.":answer)); });}catch(RuntimeException ignored){}
      });
     }
-    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar");
+    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar | artigos | buscar");
    }return true;
   });
  }

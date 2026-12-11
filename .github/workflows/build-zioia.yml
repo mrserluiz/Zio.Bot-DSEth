@@ -1,4 +1,4 @@
-name: ZioIA native feasibility
+name: ZioIA 0.2 inference build
 on:
   push:
     branches: [zioia-engine]
@@ -16,10 +16,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: mvn -B -f zioia/pom.xml clean verify
-      - run: gcc -shared -fPIC -O2 zioia/native/probe.c -o native-probe.so
+      - run: |
+          git clone --depth 1 --branch b6000 https://github.com/ggml-org/llama.cpp.git /tmp/llama
+          cmake -S /tmp/llama -B /tmp/llama/build -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF
+          cmake --build /tmp/llama/build --target llama-cli -j 2
+          mkdir -p dist
+          cp /tmp/llama/build/bin/llama-cli dist/
+          cp /tmp/llama/LICENSE dist/llama.cpp-LICENSE
+          cp zioia/target/zioia-0.2.0-TEST.jar dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ZioIA-0.1.0-TEST
-          path: |
-            zioia/target/zioia-0.1.0-TEST.jar
-            native-probe.so
+          name: ZioIA-0.2.0-TEST
+          path: dist/

@@ -5,6 +5,22 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 public final class Engine extends JavaPlugin {
  private ExecutorService worker;
+ private Wiki wiki;
+ private String personality;
+ private boolean persist;
+ private final java.util.concurrent.atomic.AtomicBoolean syncing=new java.util.concurrent.atomic.AtomicBoolean();
+ private void syncWiki(){if(!syncing.compareAndSet(false,true))return;getServer().getScheduler().runTaskAsynchronously(this,()->{try{wiki.sync();}finally{syncing.set(false);}});}
+ private Path memoryPath(String user){return getDataFolder().toPath().resolve("memory").resolve(java.util.UUID.nameUUIDFromBytes(user.getBytes(java.nio.charset.StandardCharsets.UTF_8))+".txt");}
+ private String recall(String user){if(history.containsKey(user))return history.get(user);if(persist)try{Path p=memoryPath(user);if(System.currentTimeMillis()-Files.getLastModifiedTime(p).toMillis()<86400000L&&Files.size(p)<4096)return Files.readString(p);Files.deleteIfExists(p);}catch(Exception ignored){}return "";}
+ private void remember(String user,String value){bounded(history,user,value);if(persist)try{Path p=memoryPath(user);Files.createDirectories(p.getParent());Files.writeString(p,value);}catch(Exception e){getLogger().warning("Memória: "+e.getClass().getSimpleName());}}
+ public java.util.concurrent.CompletableFuture<String> askOfficial(String question){
+  var future=new java.util.concurrent.CompletableFuture<String>();
+  Runnable task=()->{String answer=facts.get(norm(question));if(answer!=null){future.complete(answer);return;}var entry=findArticle(question);future.complete(entry==null?"Não encontrei informação oficial.":entry.body()+" | Fonte: "+entry.source());};
+  if(closing||question==null||question.length()>1000){future.complete("Consulta indisponível.");return future;}
+  if(org.bukkit.Bukkit.isPrimaryThread())task.run();else try{getServer().getScheduler().runTask(this,task);}catch(Exception e){future.completeExceptionally(e);}return future.orTimeout(10,TimeUnit.SECONDS);
+ }
+ private Wiki.Entry findArticle(String question){String q=" "+norm(question)+" ";return wiki.entries.stream().filter(e->!norm(e.title()).isBlank()&&q.contains(" "+norm(e.title())+" ")).max(java.util.Comparator.comparingInt(e->e.title().length())).orElse(null);}
+
  private final AtomicBoolean busy=new AtomicBoolean();
  private volatile Process process;
  private volatile String state="Desativada";
@@ -25,7 +41,7 @@ public final class Engine extends JavaPlugin {
    var props=new java.util.Properties();try(var reader=Files.newBufferedReader(file)){props.load(reader);}
    for(String k:props.stringPropertyNames())if(facts.size()<200&&k.length()<200&&props.getProperty(k).length()<1500)facts.put(norm(k),props.getProperty(k));
   }catch(Exception e){getLogger().warning("Knowledge: "+e);}
-  cache.clear();history.clear();
+  cache.clear();
  }
  private void bounded(java.util.Map<String,String> map,String key,String value){map.put(key,value);while(map.size()>100)map.remove(map.keySet().iterator().next());}
 
@@ -47,14 +63,22 @@ public final class Engine extends JavaPlugin {
  @Override public void onEnable(){
   worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"ZioIA-inference");t.setDaemon(true);return t;});
   getDataFolder().mkdirs();
-  loadFacts();
+  getConfig().addDefault("personality","Você é a Zio, guia feminina do EtherCraft. Responda em português em até duas frases.");
+  getConfig().addDefault("memory.persist",false);
+  getConfig().options().copyDefaults(true);saveConfig();
+  personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
+  wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();
+  getServer().getServicesManager().register(Engine.class,this,this,org.bukkit.plugin.ServicePriority.Normal);
+  getServer().getScheduler().runTaskTimer(this,this::syncWiki,20L,36000L);
   getServer().getScheduler().runTaskTimer(this,()->{Process p=process;if(p!=null&&p.isAlive()&&(getServer().getTPS()[0]<18||getServer().getAverageTickTime()>60)){getLogger().warning("Inferência interrompida por carga do servidor.");p.destroyForcibly();}},20L,20L);
   getCommand("zioai").setExecutor((sender,cmd,label,args)->{
    String sub=args.length==0?"status":args[0];
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
    switch(sub){
+    case "sincronizar" -> {syncWiki();sender.sendMessage("Sincronização solicitada.");}
+    case "wiki" -> sender.sendMessage(wiki.status);
     case "conhecimento" -> {loadFacts();sender.sendMessage("Base local recarregada: "+facts.size()+" respostas.");}
-    case "esquecer" -> {history.remove(sender.getName());sender.sendMessage("Memória da sessão limpa.");}
+    case "esquecer" -> {String id=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();history.remove(id);try{Files.deleteIfExists(memoryPath(id));sender.sendMessage("Memória limpa.");}catch(Exception e){sender.sendMessage("Falha ao apagar memória persistente.");}}
     case "metricas" -> sender.sendMessage("Java: "+rulesHits+" | Cache: "+cacheHits+" | Llama: "+modelCalls);
     case "status" -> sender.sendMessage("ZioIA: "+state+" | ativa="+enabled+" | ocupada="+busy.get());
     case "diagnostico" -> {
@@ -71,11 +95,14 @@ public final class Engine extends JavaPlugin {
     case "perguntar","benchmark" -> {
      String prompt=sub.equals("benchmark")?"Responda em português: o que é Minecraft?":String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length));
      if(prompt.isBlank()||prompt.length()>1000){sender.sendMessage("Pergunta de 1 a 1000 caracteres.");break;}
-     String key=norm(prompt), user=sender.getName();
+     String key=norm(prompt), user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
      boolean bench=sub.equals("benchmark");
      String direct=facts.get(key);
      if(!bench&&direct!=null){rulesHits++;sender.sendMessage("Zio: "+direct);break;}
-     String previous=bench?"":history.getOrDefault(user,"");
+     Wiki.Entry article=bench?null:findArticle(prompt);
+     if(article!=null){rulesHits++;sender.sendMessage("Zio: "+article.body()+" | Fonte: "+article.source());break;}
+     if(!bench&&(key.contains("ethercraft")||key.contains("servidor")||key.contains("dragao")||key.contains("dragoes"))){sender.sendMessage("Zio: Não encontrei informação oficial na Wiki sobre isso.");break;}
+     String previous=bench?"":recall(user);
      String cached=previous.isEmpty()?cache.get(prompt):null;
      if(!bench&&cached!=null){cacheHits++;sender.sendMessage("Zio: "+cached);break;}
      if(!enabled||closing){sender.sendMessage("Use /zioai carregar primeiro.");break;}
@@ -84,21 +111,21 @@ public final class Engine extends JavaPlugin {
      modelCalls++;
      String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
      if(context.length()>900)context=context.substring(0,900);
-     String fullPrompt="Você é a Zio, guia feminina do EtherCraft. Responda em português em até duas frases. Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
+     String fullPrompt=personality+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
      sender.sendMessage("Inferência iniciada.");
      worker.submit(()->{Path out=null;Path err=null;Process p=null;String result;long start=System.nanoTime();
       try{out=Files.createTempFile(root,"inference-",".txt");err=Files.createTempFile(root,"stderr-",".txt");if(closing||!enabled)throw new IllegalStateException();
        p=new ProcessBuilder(bin.toString(),"-m",model.toString(),"-t","1","-tb","1","-c","2048","-n","96","--temp","0.3","-p",fullPrompt,"-no-cnv","--no-display-prompt").redirectError(err.toFile()).redirectOutput(out.toFile()).start();process=p;
        if(closing||!enabled){p.destroyForcibly();throw new IllegalStateException();}
-       if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}if(result.isBlank())result="Resposta vazia.";}
+       if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
       String answer=result;
-      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){bounded(history,user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(msg); });}catch(RuntimeException ignored){}
+      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(msg); });}catch(RuntimeException ignored){}
      });
     }
-    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas");
+    default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar");
    }return true;
   });
  }
- @Override public void onDisable(){closing=true;enabled=false;Process p=process;if(p!=null)p.destroyForcibly();if(worker!=null)worker.shutdownNow();}
+ @Override public void onDisable(){closing=true;getServer().getServicesManager().unregisterAll(this);enabled=false;Process p=process;if(p!=null)p.destroyForcibly();if(worker!=null)worker.shutdownNow();}
 }

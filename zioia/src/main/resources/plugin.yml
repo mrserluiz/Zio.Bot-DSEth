@@ -1,0 +1,10 @@
+name: ZioIA
+version: 0.1.0-TEST
+main: br.ethercraft.zioia.Engine
+api-version: '1.21'
+commands:
+  zioai:
+    permission: zioia.admin
+permissions:
+  zioia.admin:
+    default: op

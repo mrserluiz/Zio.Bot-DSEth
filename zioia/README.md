@@ -1,0 +1,2 @@
+# ZioIA 0.1.0 — native feasibility probe
+Independent Paper plugin. No model inference yet. Linux x86-64 probe only. Install JAR and put native-probe.so in plugins/ZioIA/ from the same trusted build. Run /zioai diagnostico then /zioai status. Test on a staging server with backup; native loading can crash JVM and must not be hot-reloaded. Heap maximum is not host memory. Next stage: pinned llama.cpp JNI binding, GGUF model supplied separately under Meta license, async inference and resource limits. No credentials required.

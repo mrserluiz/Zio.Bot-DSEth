@@ -5,6 +5,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 public final class Engine extends JavaPlugin {
  private ExecutorService worker;
+ private final java.util.Map<java.util.UUID,Long> lastChat=new java.util.LinkedHashMap<>();
  private Wiki wiki;
  private String personality;
  private boolean persist;
@@ -67,16 +68,24 @@ public final class Engine extends JavaPlugin {
   getDataFolder().mkdirs();
   getConfig().addDefault("personality","Você é a Zio, guia feminina do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
+  getConfig().addDefault("chat.prefix","&l&5Zio&f: ");
   getConfig().options().copyDefaults(true);saveConfig();
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
   wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();
   getServer().getServicesManager().register(Engine.class,this,this,org.bukkit.plugin.ServicePriority.Normal);
   getServer().getScheduler().runTaskTimer(this,this::syncWiki,20L,36000L);
   getServer().getScheduler().runTaskTimer(this,()->{Process p=process;if(p!=null&&p.isAlive()&&(getServer().getTPS()[0]<18||getServer().getAverageTickTime()>60)){getLogger().warning("Inferência interrompida por carga do servidor.");p.destroyForcibly();}},20L,20L);
+  getCommand("zio").setExecutor((sender,cmd,label,args)->{
+   if(!sender.hasPermission("zioia.chat"))return true;
+   if(args.length==0){sender.sendMessage(reply("Olá, aventureiro(a)! O que deseja saber?"));return true;}
+   if(sender instanceof org.bukkit.entity.Player p){long now=System.currentTimeMillis();if(now-lastChat.getOrDefault(p.getUniqueId(),0L)<2000){sender.sendMessage(reply("Um instante, por favor!"));return true;}lastChat.put(p.getUniqueId(),now);while(lastChat.size()>1000)lastChat.remove(lastChat.keySet().iterator().next());}
+   String[] forwarded=new String[args.length+1];forwarded[0]="perguntar";System.arraycopy(args,0,forwarded,1,args.length);
+   var admin=getCommand("zioai");return admin.getExecutor().onCommand(sender,cmd,label,forwarded);
+  });
   getCommand("zioai").setExecutor((sender,cmd,label,args)->{
    String sub=args.length==0?"status":args[0];
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
-   if(!sub.equals("perguntar")&&!sub.equals("esquecer")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
+   if(cmd.getName().equals("zioai")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
    switch(sub){
     case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
     case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
@@ -106,13 +115,13 @@ public final class Engine extends JavaPlugin {
      if(!bench&&direct!=null){rulesHits++;sender.sendMessage(reply(direct));break;}
      Wiki.Entry article=bench?null:findArticle(prompt);
      if(article!=null){rulesHits++;sender.sendMessage(reply(narrative(article)));break;}
-     if(!bench&&!key.equals("o que e minecraft")){sender.sendMessage(reply("Ainda não ouvi relatos confiáveis sobre isso, aventureiro."));break;}
+     if(!bench&&!key.equals("o que e minecraft")){sender.sendMessage(reply("Ainda não ouvi relatos confiáveis sobre isso, aventureiro(a)."));break;}
      String previous=bench?"":recall(user);
      String cached=previous.isEmpty()?cache.get(prompt):null;
-     if(!bench&&cached!=null){cacheHits++;sender.sendMessage("Zio: "+cached);break;}
-     if(!enabled||closing){sender.sendMessage("Use /zioai carregar primeiro.");break;}
-     if(getServer().getTPS()[0]<19||getServer().getAverageTickTime()>50){sender.sendMessage("Servidor sob carga. Teste adiado.");break;}
-     if(!busy.compareAndSet(false,true)){sender.sendMessage("IA ocupada.");break;}
+     if(!bench&&cached!=null){cacheHits++;sender.sendMessage(reply(cached));break;}
+     if(!enabled||closing){sender.sendMessage(reply("Não consigo conversar agora, aventureiro(a)."));break;}
+     if(getServer().getTPS()[0]<19||getServer().getAverageTickTime()>50){sender.sendMessage(reply("Podemos conversar daqui a pouco?"));break;}
+     if(!busy.compareAndSet(false,true)){sender.sendMessage(reply("Estou conversando agora. Um instante, por favor!"));break;}
      modelCalls++;
      String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
      if(context.length()>900)context=context.substring(0,900);

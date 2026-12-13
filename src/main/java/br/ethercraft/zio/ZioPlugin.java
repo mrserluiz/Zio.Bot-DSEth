@@ -33,7 +33,7 @@ public final class ZioPlugin extends JavaPlugin {
  private void announceStatus(JDA j,boolean offline){
   if(j==null)return;
   String activity=offline?"Aguardando EtherCraft":maintenance?"Cuidando de Armênia":prop("activity-name","EtherCraft");
-  j.getPresence().setActivity(net.dv8tion.jda.api.entities.Activity.playing(activity));
+  var current=j.getPresence().getActivity();if(current==null||!current.getName().equals(activity))j.getPresence().setActivity(net.dv8tion.jda.api.entities.Activity.playing(activity));
   String id=prop("status-channel-id","");if(id.isBlank()||!Boolean.parseBoolean(prop("status-enabled","true")))return;
   String body="**👑 EtherCraft — Status**\n"+(offline?"🔴 Servidor offline":maintenance?"🟡 Em manutenção":"🟢 Servidor online")+"\nJogadores: "+(offline?0:online)+"/"+max+"\nMonitoramento automático • Zio";
   if(body.equals(panelState)||!panelBusy.compareAndSet(false,true))return;
@@ -76,7 +76,7 @@ public final class ZioPlugin extends JavaPlugin {
  }
  @Override public void onEnable(){
   startDiscord();
-  sampler=getServer().getScheduler().runTaskTimer(this,()->{online=getServer().getOnlinePlayers().size();max=getServer().getMaxPlayers();status="Jogadores: "+online+"/"+max;long now=System.currentTimeMillis();JDA j=discord;if(j!=null&&j.getStatus()==JDA.Status.CONNECTED&&now>=nextCounter){long seconds=60;try{seconds=Math.max(60,Math.min(86400,Long.parseLong(prop("counter-update-seconds","60"))));}catch(NumberFormatException ignored){}nextCounter=now+seconds*1000;counter(j,false);announceStatus(j,false);}},0L,100L);
+  sampler=getServer().getScheduler().runTaskTimer(this,()->{online=getServer().getOnlinePlayers().size();max=getServer().getMaxPlayers();status="Jogadores: "+online+"/"+max;long now=System.currentTimeMillis();JDA j=discord;if(j!=null&&j.getStatus()==JDA.Status.CONNECTED&&now>=nextCounter){long seconds=60;try{seconds=Math.max(60,Math.min(86400,Long.parseLong(prop("counter-update-seconds","60"))));}catch(NumberFormatException ignored){}nextCounter=now+seconds*1000;counter(j,false);}if(j!=null&&j.getStatus()==JDA.Status.CONNECTED)announceStatus(j,false);},0L,100L);
   getCommand("ziobot").setExecutor((sender,cmd,label,args)->{String sub=args.length==0?"status":args[0].toLowerCase(java.util.Locale.ROOT);switch(sub){
    case "status","online"->sender.sendMessage("Zio: "+status+" | Discord: "+(discord==null?"desativado":discord.getStatus()));
    case "ping"->sender.sendMessage(discord==null?"Discord desativado":"Gateway: "+discord.getGatewayPing()+" ms");

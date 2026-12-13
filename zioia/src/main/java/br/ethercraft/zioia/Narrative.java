@@ -4,13 +4,13 @@ final class Narrative {
  static String norm(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}","").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9 ]"," ").replaceAll(" +"," ").trim();}
  static boolean valid(Wiki.Entry e){String t=norm(e.title()),b=norm(e.body());return !t.isBlank()&&!t.equals("teste")&&!t.contains("exemplo")&&!b.startsWith("area para")&&!b.startsWith("area destinada")&&!b.startsWith("area dedicada")&&!b.startsWith("modelo inicial");}
  static final Map<String,String> answers=Map.of(
- "derrubada de arvores","Com um machado, você pode derrubar uma árvore inteira de uma só vez, aventureiro!",
+ "derrubada de arvores","Com um machado, você pode derrubar uma árvore inteira de uma só vez, aventureiro(a)!",
  "mineracao em veia","Há um encantamento que permite minerar veios de blocos conectados de uma só vez!",
  "cavalo companheiro","Seu cavalo pode evoluir e receber melhorias. Para chamá-lo, toque seu berrante!",
  "estacoes do ano","Nossas terras passam pela primavera, verão, outono e inverno. O clima, o céu e as cores da paisagem mudam com as estações.",
  "elevadores magicos","Os blocos mágicos de elevador permitem viajar entre diferentes alturas.",
  "rituais de criacao","Alguns itens podem ser criados por meio de rituais de magia e runas antigas.",
- "sono comunitario","Um aventureiro pode alterar a passagem entre o dia e a noite.",
+ "sono comunitario","Uma pessoa pode alterar a passagem entre o dia e a noite.",
  "acessorios","Você pode usar acessórios sem ocupar o espaço de sua armadura. Alguns concedem atributos ou efeitos.",
  "comidas e bebidas especiais","Há mais de 80 comidas e bebidas especiais que podem ser preparadas, algumas com efeitos próprios.",
  "reposicao automatica de inventario","Os itens de sua mochila podem voltar automaticamente para sua mão.");

@@ -76,21 +76,23 @@ public final class Engine extends JavaPlugin {
   getServer().getScheduler().runTaskTimer(this,this::syncWiki,20L,36000L);
   getServer().getScheduler().runTaskTimer(this,()->{Process p=process;if(p!=null&&p.isAlive()&&(getServer().getTPS()[0]<18||getServer().getAverageTickTime()>60)){getLogger().warning("Inferência interrompida por carga do servidor.");p.destroyForcibly();}},20L,20L);
   getCommand("zio").setExecutor((sender,cmd,label,args)->{
-   if(!sender.hasPermission("zioia.chat"))return true;
+   if(!sender.hasPermission("zioia.chat")){sender.sendMessage("Sem permissão para conversar com Zio.");return true;}
    if(args.length==0){sender.sendMessage(reply("Olá, aventureiro(a)! O que deseja saber?"));return true;}
    if(sender instanceof org.bukkit.entity.Player p){long now=System.currentTimeMillis();if(now-lastChat.getOrDefault(p.getUniqueId(),0L)<2000){sender.sendMessage(reply("Um instante, por favor!"));return true;}lastChat.put(p.getUniqueId(),now);while(lastChat.size()>1000)lastChat.remove(lastChat.keySet().iterator().next());}
    String[] forwarded=new String[args.length+1];forwarded[0]="perguntar";System.arraycopy(args,0,forwarded,1,args.length);
-   var admin=getCommand("zioai");return admin.getExecutor().onCommand(sender,cmd,label,forwarded);
+   return handle(sender,cmd,label,forwarded);
   });
-  getCommand("zioai").setExecutor((sender,cmd,label,args)->{
+  getCommand("zioai").setExecutor(this::handle);
+ }
+ private boolean handle(org.bukkit.command.CommandSender sender,org.bukkit.command.Command cmd,String label,String[] args){
    String sub=args.length==0?"status":args[0];
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
-   if(cmd.getName().equals("zioai")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
+   if(!cmd.getName().equalsIgnoreCase("zio")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
    switch(sub){
     case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
     case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
     case "sincronizar" -> {syncWiki();sender.sendMessage("Sincronização solicitada.");}
-    case "wiki" -> sender.sendMessage(wiki.status);
+    case "wiki" -> sender.sendMessage(wiki.status+" | artigos em memória: "+wiki.entries.size());
     case "conhecimento" -> {loadFacts();sender.sendMessage("Base local recarregada: "+facts.size()+" respostas.");}
     case "esquecer" -> {String id=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();history.remove(id);try{Files.deleteIfExists(memoryPath(id));sender.sendMessage("Memória limpa.");}catch(Exception e){sender.sendMessage("Falha ao apagar memória persistente.");}}
     case "metricas" -> sender.sendMessage("Java: "+rulesHits+" | Cache: "+cacheHits+" | Llama: "+modelCalls);
@@ -139,7 +141,6 @@ public final class Engine extends JavaPlugin {
     }
     default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar | artigos | buscar");
    }return true;
-  });
  }
  @Override public void onDisable(){closing=true;getServer().getServicesManager().unregisterAll(this);enabled=false;Process p=process;if(p!=null)p.destroyForcibly();if(worker!=null)worker.shutdownNow();}
 }

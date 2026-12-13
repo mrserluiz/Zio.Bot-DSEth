@@ -40,9 +40,9 @@ final class Wiki {
   try{var all=new ArrayList<Entry>();int live=0;
    for(String t:TYPES){
     String url="https://firestore.googleapis.com/v1/projects/ethercraft-378c3/databases/(default)/documents/wiki/"+t+"/entries";
-    try{var docs=JsonParser.parseString(read(url+"?pageSize=300")).getAsJsonObject();if(docs.has("nextPageToken"))throw new java.io.IOException("Paginação necessária");
+    try{var docs=JsonParser.parseString(read(url+"?pageSize=300")).getAsJsonObject();var merged=new JsonArray();int pages=0;while(true){if(docs.has("documents"))for(var d:docs.getAsJsonArray("documents"))merged.add(d);if(!docs.has("nextPageToken"))break;if(++pages>=20)throw new java.io.IOException("Limite de páginas");docs=JsonParser.parseString(read(url+"?pageSize=300&pageToken="+java.net.URLEncoder.encode(docs.get("nextPageToken").getAsString(),java.nio.charset.StandardCharsets.UTF_8))).getAsJsonObject();}docs.add("documents",merged);
      if(docs.has("documents")){for(var d:docs.getAsJsonArray("documents")){var o=fields(d.getAsJsonObject().getAsJsonObject("fields"));add(all,o,t,"https://mrserluiz.github.io/EtherCraft/pages/wiki/"+t+".html");}live++;continue;}
-    }catch(Exception e){if(!entries.isEmpty())throw e;}
+    }catch(Exception e){var previous=entries.stream().filter(x->x.source().contains("/"+t+".")).toList();if(!previous.isEmpty()){all.addAll(previous);continue;}}
     String raw="https://raw.githubusercontent.com/mrserluiz/EtherCraft/main/data/wiki/"+t+".json";
     for(var e:JsonParser.parseString(read(raw)).getAsJsonArray())add(all,e.getAsJsonObject(),t,"https://github.com/mrserluiz/EtherCraft/blob/main/data/wiki/"+t+".json");
    }

@@ -50,12 +50,12 @@ public final class ZioPlugin extends JavaPlugin {
  @Override public void onEnable(){
   startDiscord();
   sampler=getServer().getScheduler().runTaskTimer(this,()->{online=getServer().getOnlinePlayers().size();max=getServer().getMaxPlayers();status="Jogadores: "+online+"/"+max;long now=System.currentTimeMillis();JDA j=discord;if(j!=null&&j.getStatus()==JDA.Status.CONNECTED&&now>=nextCounter){long seconds=60;try{seconds=Math.max(60,Math.min(86400,Long.parseLong(prop("counter-update-seconds","60"))));}catch(NumberFormatException ignored){}nextCounter=now+seconds*1000;counter(j,false);}},0L,100L);
-  getCommand("zio").setExecutor((sender,cmd,label,args)->{String sub=args.length==0?"status":args[0].toLowerCase(java.util.Locale.ROOT);switch(sub){
+  getCommand("ziobot").setExecutor((sender,cmd,label,args)->{String sub=args.length==0?"status":args[0].toLowerCase(java.util.Locale.ROOT);switch(sub){
    case "status","online"->sender.sendMessage("Zio: "+status+" | Discord: "+(discord==null?"desativado":discord.getStatus()));
    case "ping"->sender.sendMessage(discord==null?"Discord desativado":"Gateway: "+discord.getGatewayPing()+" ms");
    case "reload"->{if(!sender.hasPermission("ziobot.admin")){sender.sendMessage("Sem permissão");break;}stopDiscord(false);startDiscord();sender.sendMessage("Configuração recarregada; aguarde conexão.");}
-   case "falar"->{if(!sender.hasPermission("ziobot.admin")){sender.sendMessage("Sem permissão");break;}if(args.length<2){sender.sendMessage("/zio falar <mensagem>");break;}send(discord,prop("channel-id",""),String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage("Envio solicitado.");}
-   default->sender.sendMessage("/zio status | online | ping | reload | falar");
+   case "falar"->{if(!sender.hasPermission("ziobot.admin")){sender.sendMessage("Sem permissão");break;}if(args.length<2){sender.sendMessage("/ziobot falar <mensagem>");break;}send(discord,prop("channel-id",""),String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage("Envio solicitado.");}
+   default->sender.sendMessage("/ziobot status | online | ping | reload | falar");
   }return true;});
  }
  private void stopDiscord(boolean offline){stopping=true;JDA j=discord;discord=null;if(j!=null){if(offline){send(j,prop("channel-id",""),"🔴 Zio offline.");counter(j,true);}j.shutdown();}}

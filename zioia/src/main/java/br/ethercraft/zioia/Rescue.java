@@ -11,8 +11,8 @@ final class Rescue implements Listener {
  private final Map<UUID,Long> damage=new HashMap<>(), cooldown=new HashMap<>();
  private final Set<UUID> active=new HashSet<>();
  Rescue(Engine p){plugin=p; Bukkit.getPluginManager().registerEvents(this,p);}
- @EventHandler(ignoreCancelled=true) public void damage(EntityDamageEvent e){if(e.getEntity() instanceof Player p)damage.put(p.getUniqueId(),System.currentTimeMillis());}
- @EventHandler public void quit(PlayerQuitEvent e){active.remove(e.getPlayer().getUniqueId());damage.remove(e.getPlayer().getUniqueId());}
+ @EventHandler(ignoreCancelled=true) public void damage(EntityDamageEvent e){if(e.getEntity() instanceof Player p)damage.put(p.getUniqueId(),System.currentTimeMillis());if(e instanceof org.bukkit.event.entity.EntityDamageByEntityEvent hit){if(hit.getDamager() instanceof Player attacker)damage.put(attacker.getUniqueId(),System.currentTimeMillis());if(hit.getDamager() instanceof org.bukkit.entity.Projectile projectile && projectile.getShooter() instanceof Player shooter)damage.put(shooter.getUniqueId(),System.currentTimeMillis());}}
+ @EventHandler public void quit(PlayerQuitEvent e){active.remove(e.getPlayer().getUniqueId());}
  private boolean eligible(Player p){
   var c=plugin.getConfig(); var l=p.getLocation();
   return c.getBoolean("rescue.enabled") && c.getStringList("rescue.allowed-worlds").contains(p.getWorld().getName())
@@ -29,7 +29,7 @@ final class Rescue implements Listener {
   for(int x=(int)Math.floor(b.getMinX());x<=Math.floor(b.getMaxX());x++)
    for(int y=(int)Math.floor(b.getMinY());y<=Math.floor(b.getMaxY());y++)
     for(int z=(int)Math.floor(b.getMinZ());z<=Math.floor(b.getMaxZ());z++){
-     if(!w.isChunkLoaded(x>>4,z>>4)||y<w.getMinHeight()||y>=w.getMaxHeight())return true;
+     if(!w.isChunkLoaded(x>>4,z>>4)||y<w.getMinHeight()||y>=w.getMaxHeight())return false;
      for(var shape:w.getBlockAt(x,y,z).getCollisionShape().getBoundingBoxes())
       if(shape.clone().shift(x,y,z).overlaps(b))return true;
     }
@@ -42,7 +42,7 @@ final class Rescue implements Listener {
  }
  void request(Player p){
   UUID id=p.getUniqueId();var c=plugin.getConfig();
-  if(!eligible(p)||System.currentTimeMillis()<cooldown.getOrDefault(id,0L)||!active.add(id)){p.sendMessage(plugin.speak("Não consigo usar essa magia aqui. Posso encaminhar seu pedido à administração."));return;}
+  if(!eligible(p)||System.currentTimeMillis()<cooldown.getOrDefault(id,0L)||!active.add(id)){p.sendMessage(plugin.speak("Não consigo usar essa magia aqui. Peça ajuda à administração."));return;}
   var origin=p.getLocation();int seconds=Math.max(20,Math.min(60,c.getInt("rescue.seconds",20)));
   p.sendMessage(plugin.speak("Tente se mover e saltar. Vou verificar se consigo ajudar!"));
   new org.bukkit.scheduler.BukkitRunnable(){

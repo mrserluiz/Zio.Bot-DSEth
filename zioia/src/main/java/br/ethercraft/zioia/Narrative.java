@@ -17,6 +17,6 @@ final class Narrative {
  static Set<String> words(String s){var a=new HashSet<>(Arrays.asList(norm(s).split(" ")));a.removeAll(Set.of("","como","que","qual","para","uma","um","de","do","da","das","dos","o","a","e","no","na","em","me","meu","funciona","posso","tem","existe","servidor","ethercraft"));return a;}
  static Wiki.Entry find(String q,List<Wiki.Entry> entries){String n=" "+norm(q)+" ";Set<String> w=words(q);Wiki.Entry best=null;int max=0,second=0;
  for(var e:entries){if(!valid(e))continue;String title=norm(e.title());int score=n.contains(" "+title+" ")?100:0;var tw=words(e.title());var bw=words(e.body());for(String x:w){if(tw.contains(x))score+=4;else if(bw.contains(x))score+=2;}if(title.equals("derrubada de arvores")&&w.contains("arvore")&&(w.contains("derrubar")||w.contains("inteira")))score+=12;if(title.equals("cavalo companheiro")&&w.contains("cavalo"))score+=5;if(title.equals("mineracao em veia")&&(w.contains("veinminer")||w.contains("veio")))score+=8;if(score>max){second=max;max=score;best=e;}else second=Math.max(second,score);}
- return max>=4&&max>second?best:null;}
+ return max>=8&&max>second?best:null;}
  static String answer(Wiki.Entry e){return answers.getOrDefault(norm(e.title()),e.body().split(" \\| ",2)[0].replaceAll("(?i)\\bsistema de\\s+","").replaceAll("(?i)\\bplugin\\b","").trim());}
 }

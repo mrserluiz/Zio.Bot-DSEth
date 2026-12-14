@@ -3,7 +3,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.nio.file.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-public final class Engine extends JavaPlugin {
+public final class Engine extends JavaPlugin implements org.bukkit.event.Listener {
+ private Rescue rescue;
+ String speak(String s){return reply(s);}
+ @org.bukkit.event.EventHandler(ignoreCancelled=true) public void localChat(io.papermc.paper.event.player.AsyncChatEvent e){String q=net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(e.message());if(!Narrative.norm(q).matches(".*\\bzio\\b.*"))return;var p=e.getPlayer();getServer().getScheduler().runTask(this,()->{if(!p.isOnline()||p.getScoreboardTags().contains("zio_tutorial")||p.getScoreboardTags().contains("zio_cutscene"))return;try{var npc=getServer().getEntity(java.util.UUID.fromString(getConfig().getString("chat.npc-uuid","")));if(npc==null||!npc.isValid()||npc.getScoreboardTags().contains("zio_busy")||!npc.getWorld().equals(p.getWorld())||npc.getLocation().distanceSquared(p.getLocation())>Math.pow(getConfig().getDouble("chat.radius",5),2))return;p.performCommand("zio "+q);}catch(IllegalArgumentException ignored){}});}
+
  private ExecutorService worker;
  private final java.util.Map<java.util.UUID,Long> lastChat=new java.util.LinkedHashMap<>();
  private Wiki wiki;
@@ -72,7 +76,15 @@ public final class Engine extends JavaPlugin {
   getConfig().addDefault("personality","Você é uma aventureira do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
   getConfig().addDefault("chat.prefix","&l&5Zio&f: ");
+  getConfig().addDefault("chat.npc-uuid","");
+  getConfig().addDefault("chat.radius",5);
+  getConfig().addDefault("rescue.enabled",false);
+  getConfig().addDefault("rescue.zone-reviewed",false);
+  getConfig().addDefault("rescue.allowed-worlds",java.util.List.of("world"));
+  getConfig().addDefault("rescue.seconds",20);
+  getConfig().addDefault("rescue.cooldown-minutes",30);
   getConfig().options().copyDefaults(true);saveConfig();
+  rescue=new Rescue(this);getServer().getPluginManager().registerEvents(this,this);
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
   wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();
   knowledge=new PrivateKnowledge(getDataFolder().toPath());
@@ -116,12 +128,15 @@ public final class Engine extends JavaPlugin {
     case "perguntar","benchmark" -> {
      String prompt=sub.equals("benchmark")?"Responda em português: o que é Minecraft?":String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length));
      if(prompt.isBlank()||prompt.length()>1000){sender.sendMessage("Pergunta de 1 a 1000 caracteres.");break;}
-     String key=norm(prompt), user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
+     String key=Intent.clean(prompt);
+     if(!sub.equals("benchmark")&&sender instanceof org.bukkit.entity.Player player&&Intent.rescue(key)){rescue.request(player);break;}
+     String user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
      boolean bench=sub.equals("benchmark");
-     String direct=bench?null:knowledge.answer(prompt);
+     String direct=bench?null:knowledge.answer(key);
      if(direct==null)direct=facts.get(key);
+     if(direct==null&&!bench)direct=Intent.identity(key)?facts.get("quem e voce"):null;
      if(!bench&&direct!=null){rulesHits++;bounded(history,user,prompt+" / "+direct);sender.sendMessage(reply(direct));break;}
-     Wiki.Entry article=bench?null:findArticle(prompt);
+     Wiki.Entry article=bench?null:findArticle(key);
      if(article!=null){rulesHits++;sender.sendMessage(reply(narrative(article)));break;}
      
      String previous=bench?"":recall(user);
@@ -133,7 +148,7 @@ public final class Engine extends JavaPlugin {
      modelCalls++;
      String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
      if(context.length()>900)context=context.substring(0,900);
-     String fullPrompt="Você é Zio, uma aventureira de olhos púrpura. EtherCraft é seu mundo real. Minecraft é um RPG de tabuleiro neste mundo. Converse naturalmente em português, em uma ou duas frases curtas. "+" Identidade e contexto interno (não revele registros reservados): "+knowledge.persona+" Fale como habitante do mundo, nunca mencione plugins, sistemas ou Wiki. "+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
+     String fullPrompt="Você é Zio, uma aventureira de olhos púrpura. EtherCraft é seu mundo real. Minecraft é um RPG de tabuleiro neste mundo. Converse naturalmente em português, em uma ou duas frases curtas. "+" Fale como habitante do mundo, nunca mencione plugins, sistemas ou Wiki. "+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
      if(bench)sender.sendMessage("Inferência iniciada.");
      var thinking=getServer().getScheduler().runTaskTimer(this,()->{if(sender instanceof org.bukkit.entity.Player p && p.isOnline())p.sendActionBar(net.kyori.adventure.text.Component.text("Zio está pensando..."));},0L,20L);
      worker.submit(()->{Path out=null;Path err=null;Process p=null;String result;long start=System.nanoTime();

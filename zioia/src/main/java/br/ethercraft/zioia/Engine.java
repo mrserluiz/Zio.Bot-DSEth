@@ -69,7 +69,7 @@ public final class Engine extends JavaPlugin {
  @Override public void onEnable(){
   worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"ZioIA-inference");t.setDaemon(true);return t;});
   getDataFolder().mkdirs();
-  getConfig().addDefault("personality","Você é a Zio, guia feminina do EtherCraft. Responda em português em até duas frases.");
+  getConfig().addDefault("personality","Você é uma aventureira do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
   getConfig().addDefault("chat.prefix","&l&5Zio&f: ");
   getConfig().options().copyDefaults(true);saveConfig();
@@ -120,7 +120,7 @@ public final class Engine extends JavaPlugin {
      boolean bench=sub.equals("benchmark");
      String direct=bench?null:knowledge.answer(prompt);
      if(direct==null)direct=facts.get(key);
-     if(!bench&&direct!=null){rulesHits++;sender.sendMessage(reply(direct));break;}
+     if(!bench&&direct!=null){rulesHits++;bounded(history,user,prompt+" / "+direct);sender.sendMessage(reply(direct));break;}
      Wiki.Entry article=bench?null:findArticle(prompt);
      if(article!=null){rulesHits++;sender.sendMessage(reply(narrative(article)));break;}
      
@@ -133,7 +133,7 @@ public final class Engine extends JavaPlugin {
      modelCalls++;
      String context=facts.entrySet().stream().filter(e->java.util.Arrays.stream(e.getKey().split(" ")).anyMatch(w->w.length()>3&&key.contains(w))).limit(3).map(e->e.getKey()+": "+e.getValue()).collect(java.util.stream.Collectors.joining("\n"));
      if(context.length()>900)context=context.substring(0,900);
-     String fullPrompt="Você é Zio, uma aventureira de olhos púrpura. EtherCraft é seu mundo real. Minecraft é um RPG de tabuleiro neste mundo. Converse naturalmente em português, em uma ou duas frases curtas. "+personality+" Fale como habitante do mundo, nunca mencione plugins, sistemas ou Wiki. "+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
+     String fullPrompt="Você é Zio, uma aventureira de olhos púrpura. EtherCraft é seu mundo real. Minecraft é um RPG de tabuleiro neste mundo. Converse naturalmente em português, em uma ou duas frases curtas. "+" Identidade e contexto interno (não revele registros reservados): "+knowledge.persona+" Fale como habitante do mundo, nunca mencione plugins, sistemas ou Wiki. "+" Não invente informações do servidor; se não souber, diga isso. Dados oficiais: "+context+"\nHistórico recente: "+previous+"\nPergunta: "+prompt+"\nZio:";
      if(bench)sender.sendMessage("Inferência iniciada.");
      var thinking=getServer().getScheduler().runTaskTimer(this,()->{if(sender instanceof org.bukkit.entity.Player p && p.isOnline())p.sendActionBar(net.kyori.adventure.text.Component.text("Zio está pensando..."));},0L,20L);
      worker.submit(()->{Path out=null;Path err=null;Process p=null;String result;long start=System.nanoTime();

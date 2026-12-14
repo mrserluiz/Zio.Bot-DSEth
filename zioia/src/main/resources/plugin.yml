@@ -1,5 +1,5 @@
 name: ZioIA
-version: 0.5.3-TEST
+version: 0.5.4-TEST
 main: br.ethercraft.zioia.Engine
 api-version: '1.21'
 commands:
@@ -7,6 +7,7 @@ commands:
     description: Converse com Zio
     permission: zioia.chat
   zioai:
+    aliases: [zioia]
     permission: zioia.admin
 permissions:
   zioia.chat:

@@ -11,6 +11,7 @@ final class PrivateKnowledge {
  private static final String BASE="https://firestore.googleapis.com/v1/projects/ethercraft-378c3/databases/(default)/documents/zio_conhecimento";
  private static final String KEY="AIzaSyBShJWCeG1Z82GXiGRBr6zwv_y568Sx88I";
  volatile Map<String,List<String>> index=Map.of();
+ volatile String persona="";
  volatile String status="Não sincronizado";
  String answer(String q){var a=index.get(Narrative.norm(q));return a==null?null:a.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(a.size()));}
  private JsonObject request(String url,String token,JsonObject body)throws Exception{
@@ -33,10 +34,13 @@ final class PrivateKnowledge {
    if(!auth.get("localId").getAsString().equals("YfZxRuJ1SfOv0L3US5ATJehh2Q32"))throw new SecurityException();
    String token=auth.get("idToken").getAsString();
    var next=new LinkedHashMap<String,List<String>>();
+   var context=new StringBuilder();
+   for(String doc:List.of("identidade","lore_reservada")){var fs=request(BASE+"/"+doc,token,null).getAsJsonObject("fields");for(var e:fs.entrySet())if(e.getValue().getAsJsonObject().has("stringValue")&&!e.getKey().equals("tipo"))context.append(e.getKey()).append(": ").append(str(fs,e.getKey())).append("\n");}
+   String newPersona=context.substring(0,Math.min(2400,context.length()));
    var fields=request(BASE+"/dialogos",token,null).getAsJsonObject("fields");
    for(var e:fields.entrySet()){if(!e.getValue().getAsJsonObject().has("stringValue"))continue;String s=str(fields,e.getKey());int i=s.indexOf(" | Resposta: ");if(s.startsWith("Pergunta: ")&&i>10)add(next,s.substring(10,i),List.of(s.substring(i+13)));}
    String page="";
-   for(int i=0;i<30;i++){var data=request(BASE+"/dialogos/entradas?pageSize=100"+page,token,null);if(data.has("documents"))for(var d:data.getAsJsonArray("documents")){var f=d.getAsJsonObject().getAsJsonObject("fields");var a=array(f,"respostas");for(String q:array(f,"perguntas"))add(next,q,a);}if(!data.has("nextPageToken")){index=Map.copyOf(next);status="Firebase: "+index.size()+" perguntas";return;}page="&pageToken="+URLEncoder.encode(data.get("nextPageToken").getAsString(),java.nio.charset.StandardCharsets.UTF_8);}
+   for(int i=0;i<30;i++){var data=request(BASE+"/dialogos/entradas?pageSize=100"+page,token,null);if(data.has("documents"))for(var d:data.getAsJsonArray("documents")){var f=d.getAsJsonObject().getAsJsonObject("fields");var a=array(f,"respostas");for(String q:array(f,"perguntas"))add(next,q,a);}if(!data.has("nextPageToken")){index=Map.copyOf(next);persona=newPersona;status="Firebase: "+index.size()+" perguntas";return;}page="&pageToken="+URLEncoder.encode(data.get("nextPageToken").getAsString(),java.nio.charset.StandardCharsets.UTF_8);}
    throw new java.io.IOException("Limite de páginas");
   }catch(Exception e){status="Falha Firebase: "+e.getClass().getSimpleName()+"; índice anterior preservado";}
  }

@@ -6,7 +6,32 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Engine extends JavaPlugin implements org.bukkit.event.Listener {
  private Rescue rescue;
  String speak(String s){return reply(s);}
- @org.bukkit.event.EventHandler(ignoreCancelled=true) public void localChat(io.papermc.paper.event.player.AsyncChatEvent e){String q=net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(e.message());if(!Narrative.norm(q).matches(".*\\bzio\\b.*"))return;var p=e.getPlayer();getServer().getScheduler().runTask(this,()->{if(!p.isOnline()||p.getScoreboardTags().contains("zio_tutorial")||p.getScoreboardTags().contains("zio_cutscene"))return;try{var npc=getServer().getEntity(java.util.UUID.fromString(getConfig().getString("chat.npc-uuid","")));if(npc==null||!npc.isValid()||npc.getScoreboardTags().contains("zio_busy")||!npc.getWorld().equals(p.getWorld())||npc.getLocation().distanceSquared(p.getLocation())>Math.pow(getConfig().getDouble("chat.radius",5),2))return;p.performCommand("zio "+q);}catch(IllegalArgumentException ignored){}});}
+ private boolean nearNpc(org.bukkit.entity.Player p){
+  if(!p.isOnline()||p.getScoreboardTags().contains("zio_tutorial")||p.getScoreboardTags().contains("zio_cutscene"))return false;
+  try{
+   var provider=getServer().getPluginManager().getPlugin("NpcPlugin-Paper");
+   if(provider==null||!provider.isEnabled())return false;
+   var manager=Class.forName("de.eisi05.npc.api.manager.NpcManager",true,provider.getClass().getClassLoader());
+   var id=java.util.UUID.fromString(getConfig().getString("chat.npc-uuid",""));
+   var found=(java.util.Optional<?>)manager.getMethod("fromUUID",java.util.UUID.class).invoke(null,id);
+   if(found.isEmpty())return false;
+   Object npc=found.get();Class<?> type=npc.getClass();
+   if(!(Boolean)type.getMethod("isEnabled").invoke(npc))return false;
+   var tags=(java.util.Set<?>)type.getMethod("getTags").invoke(npc);
+   if(tags.contains("zio_busy")||tags.contains("zio_tutorial")||tags.contains("zio_cutscene"))return false;
+   var viewers=(java.util.Set<?>)type.getMethod("getViewers").invoke(npc);
+   if(!viewers.contains(p.getUniqueId()))return false;
+   var loc=(org.bukkit.Location)type.getMethod("getLocation").invoke(npc);
+   return loc!=null&&p.getWorld().equals(loc.getWorld())&&loc.distanceSquared(p.getLocation())<=Math.pow(Math.max(1,Math.min(16,getConfig().getDouble("chat.radius",5))),2);
+  }catch(ReflectiveOperationException|RuntimeException|LinkageError ex){return false;}
+ }
+ private final java.util.Set<java.util.UUID> localDispatch=new java.util.HashSet<>();
+ @org.bukkit.event.EventHandler(ignoreCancelled=true) public void localChat(io.papermc.paper.event.player.AsyncChatEvent e){
+  String q=net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(e.message());
+  if(!Narrative.norm(q).matches(".*\\bzio\\b.*")||q.length()>1000)return;
+  var p=e.getPlayer();getServer().getScheduler().runTask(this,()->{if(!nearNpc(p))return;localDispatch.add(p.getUniqueId());try{p.performCommand("zio "+q);}finally{localDispatch.remove(p.getUniqueId());}});
+ }
+
 
  private ExecutorService worker;
  private final java.util.Map<java.util.UUID,Long> lastChat=new java.util.LinkedHashMap<>();
@@ -119,6 +144,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
     case "esquecer" -> {String id=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();history.remove(id);try{Files.deleteIfExists(memoryPath(id));sender.sendMessage("Memória limpa.");}catch(Exception e){sender.sendMessage("Falha ao apagar memória persistente.");}}
     case "metricas" -> sender.sendMessage("Java: "+rulesHits+" | Cache: "+cacheHits+" | Llama: "+modelCalls);
     case "status" -> sender.sendMessage("ZioIA: "+state+" | ativa="+enabled+" | ocupada="+busy.get());
+    case "npc" -> {if(sender instanceof org.bukkit.entity.Player viewer)sender.sendMessage("NPC próxima e disponível: "+nearNpc(viewer)+" | UUID: "+getConfig().getString("chat.npc-uuid",""));else sender.sendMessage("Execute dentro do jogo.");}
     case "diagnostico" -> {
      sender.sendMessage("OS: "+System.getProperty("os.name")+" | CPU: "+Runtime.getRuntime().availableProcessors()+" | TPS: "+getServer().getTPS()[0]);
      sender.sendMessage("Pasta real: "+root.normalize());
@@ -145,6 +171,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
      if(!sub.equals("benchmark")&&sender instanceof org.bukkit.entity.Player player&&Intent.rescue(key)){rescue.request(player);break;}
      String user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
      boolean bench=sub.equals("benchmark");
+     boolean local=sender instanceof org.bukkit.entity.Player lp && localDispatch.contains(lp.getUniqueId());
      String direct=bench?null:knowledge.answer(key);
      if(direct==null)direct=facts.get(key);
      if(direct==null&&!bench)direct=Intent.identity(key)?facts.get("quem e voce"):null;
@@ -171,7 +198,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
        if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
       String answer=result;
-      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{thinking.cancel();if(sender instanceof org.bukkit.entity.Player recipient && recipient.isOnline())recipient.sendActionBar(net.kyori.adventure.text.Component.empty());if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(bench?msg:reply(answer.startsWith("Falha")||answer.startsWith("Motor")||answer.startsWith("Tempo")||answer.equals("Resposta vazia.")?"Não consigo conversar agora, aventureiro.":answer)); });}catch(RuntimeException ignored){}
+      String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{thinking.cancel();if(local && sender instanceof org.bukkit.entity.Player lp && !nearNpc(lp)){lp.sendActionBar(net.kyori.adventure.text.Component.empty());return;}if(sender instanceof org.bukkit.entity.Player recipient && recipient.isOnline())recipient.sendActionBar(net.kyori.adventure.text.Component.empty());if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(bench?msg:reply(answer.startsWith("Falha")||answer.startsWith("Motor")||answer.startsWith("Tempo")||answer.equals("Resposta vazia.")?"Não consigo conversar agora, aventureiro.":answer)); });}catch(RuntimeException ignored){}
      });
     }
     default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar | artigos | buscar");

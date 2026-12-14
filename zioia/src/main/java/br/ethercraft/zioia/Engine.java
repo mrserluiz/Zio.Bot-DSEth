@@ -108,7 +108,12 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
    switch(sub){
     case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
     case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
-    case "sincronizar" -> {syncWiki();syncPrivate();sender.sendMessage("Sincronização da Wiki e da biblioteca solicitada.");}
+    case "sincronizar" -> {syncWiki();syncPrivate();sender.sendMessage("Sincronização da Wiki e da biblioteca solicitada.");
+     new org.bukkit.scheduler.BukkitRunnable(){int elapsed;public void run(){
+      if(!syncing.get()&&!privateSync.get()){cancel();if(sender instanceof org.bukkit.entity.Player viewer && viewer.isOnline())viewer.sendActionBar(net.kyori.adventure.text.Component.empty());sender.sendMessage(wiki.status+" | "+knowledge.status);return;}
+      if(sender instanceof org.bukkit.entity.Player viewer && viewer.isOnline())viewer.sendActionBar(net.kyori.adventure.text.Component.text("Zio está atualizando suas memórias"+ ".".repeat(1+elapsed++%3)));
+     }}.runTaskTimer(this,0L,20L);
+    }
     case "wiki" -> sender.sendMessage(wiki.status+" | artigos em memória: "+wiki.entries.size()+" | "+knowledge.status);
     case "conhecimento" -> {loadFacts();sender.sendMessage("Base local recarregada: "+facts.size()+" respostas.");}
     case "esquecer" -> {String id=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();history.remove(id);try{Files.deleteIfExists(memoryPath(id));sender.sendMessage("Memória limpa.");}catch(Exception e){sender.sendMessage("Falha ao apagar memória persistente.");}}
@@ -123,7 +128,15 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
      try(var entries=Files.list(root.resolve("models"))){entries.limit(20).forEach(p->sender.sendMessage("Modelo encontrado: "+p.getFileName()));}catch(Exception e){sender.sendMessage("Listagem models: "+e);}
     }
     case "permissoes" -> sender.sendMessage("Executável: "+prepare(bin));
-    case "carregar" -> {if(!prepare(bin)||!Files.isRegularFile(model)||!gguf(model)){sender.sendMessage("Binário executável ou modelo ausente.");break;}enabled=true;state="Pronta para teste";sender.sendMessage("Inferência habilitada sob demanda.");}
+    case "carregar" -> {
+     if(sender instanceof org.bukkit.entity.Player viewer)viewer.sendActionBar(net.kyori.adventure.text.Component.text("Zio está despertando..."));
+     getServer().getScheduler().runTaskLater(this,()->{
+      boolean ok=prepare(bin)&&Files.isRegularFile(model)&&gguf(model);
+      if(ok){enabled=true;state="Pronta para teste";}
+      if(sender instanceof org.bukkit.entity.Player viewer && viewer.isOnline())viewer.sendActionBar(net.kyori.adventure.text.Component.text(ok?"Zio está pronta!":"Zio não conseguiu despertar."));
+      sender.sendMessage(ok?"Inferência habilitada sob demanda.":"Binário executável ou modelo ausente.");
+     },1L);
+    }
     case "descarregar" -> {enabled=false;Process p=process;if(p!=null)p.destroyForcibly();state="Desativada";sender.sendMessage(state);}
     case "perguntar","benchmark" -> {
      String prompt=sub.equals("benchmark")?"Responda em português: o que é Minecraft?":String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length));

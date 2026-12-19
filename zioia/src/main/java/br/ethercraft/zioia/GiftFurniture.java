@@ -14,7 +14,7 @@ final class GiftFurniture implements Listener {
  private ClassLoader loader;
  GiftFurniture(Engine e){engine=e;ledger=new GiftLedger(e);}
  private Object call(Object o,String name)throws ReflectiveOperationException{return o.getClass().getMethod(name).invoke(o);}
- private UUID id(Player p){return UUID.nameUUIDFromBytes(("zioia:v551:"+p.getUniqueId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+ private UUID id(Player p,String version){return UUID.nameUUIDFromBytes(("zioia:"+version+":"+p.getUniqueId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
  @SuppressWarnings("unchecked")
  void register() {
   var ce=Bukkit.getPluginManager().getPlugin("CraftEngine");
@@ -37,7 +37,8 @@ final class GiftFurniture implements Listener {
    Object raw=call(source,"getBukkitItem");
    if(!(raw instanceof ItemStack box)||!box.hasItemMeta())return;
    var pdc=box.getItemMeta().getPersistentDataContainer();
-   if(!"v551".equals(pdc.get(new NamespacedKey(engine,"gift_debug"),PersistentDataType.STRING)))return;
+   String version=pdc.get(new NamespacedKey(engine,"gift_debug"),PersistentDataType.STRING);
+   if(!"v551".equals(version)&&!"v552".equals(version))return;
    gift=true;
    Player p=(Player)call(event,"player");
    if(c.isCancelled())return;
@@ -46,14 +47,14 @@ final class GiftFurniture implements Listener {
     c.setCancelled(true);return;
    }
    ZioEvents.verify(box,"ethermoveis:presente_02");
-   UUID giftId=id(p), furniture=(UUID)call(f,"uuid");
+   UUID giftId=id(p,version), furniture=(UUID)call(f,"uuid");
    if(name.equals("FurniturePlaceEvent")){
     byte[] bytes=pdc.get(new NamespacedKey(engine,"gift_reward"),PersistentDataType.BYTE_ARRAY);
     if(bytes==null)throw new IllegalStateException("Prêmio ausente");
     ItemStack reward=ItemStack.deserializeBytes(bytes);
     ZioEvents.verify(reward,"ethermoveis:natal_2026_picareta");
     if(reward.getAmount()!=1||!reward.hasItemMeta()||!reward.getItemMeta().hasDisplayName()||!reward.getItemMeta().hasLore())throw new IllegalStateException("Prêmio inválido");
-    var entry=ledger.registerLegacy(p.getUniqueId(),reward);
+    var entry=ledger.register(p.getUniqueId(),reward,version);
     if(entry.state()!=GiftLedger.State.CARRIED){c.setCancelled(true);return;}
     ledger.transition(giftId,p.getUniqueId(),GiftLedger.State.CARRIED,GiftLedger.State.PLACING,null,null);
     Bukkit.getScheduler().runTask(engine,()->{

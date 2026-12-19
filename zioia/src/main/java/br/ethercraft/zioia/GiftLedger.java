@@ -77,4 +77,9 @@ final class GiftLedger {
    loc==null?e.yaw():loc.getYaw(),furniture==null?e.furniture():furniture,e.reward());
   write(updated);return updated;
  }
+ synchronized void confirmReviewedDelivery(UUID id,UUID owner)throws IOException {
+  Entry e=read(id).orElseThrow();
+  if(e.state()!=State.REVIEW||!e.owner().equals(owner))throw new IllegalStateException("Entrega divergente");
+  write(new Entry(id,owner,e.variant(),State.DELIVERED,e.world(),e.x(),e.y(),e.z(),e.yaw(),e.furniture(),e.reward()));
+ }
 }

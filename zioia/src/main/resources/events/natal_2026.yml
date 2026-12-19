@@ -1,0 +1,29 @@
+# Template: not loaded until EventEngine is implemented.
+event:
+  id: natal_2026
+  name: "Natal 2026"
+  enabled: false
+  timezone: America/Sao_Paulo
+  schedule:
+    delivery-start: "2026-12-25T00:00:00"
+    delivery-end: "2026-12-31T00:00:00"
+  delivery:
+    regions:
+      - id: arvore_armenia
+        world: world
+        min: {x: -523, y: 69, z: 921}
+        max: {x: -514, y: 69, z: 930}
+    require-verified-identity: true
+    owner-only: true
+    replace-decoration: true
+  fallback:
+    enabled: true
+    collect-unclaimed: true
+    deliver-on-login: true
+    retry-on-chest-open: true
+    require-free-slot: true
+    expire-rewards: false
+  debug:
+    enabled: false
+    isolate-rewards: true
+    allow-date-simulation: true

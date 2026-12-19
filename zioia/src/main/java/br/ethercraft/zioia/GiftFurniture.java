@@ -69,7 +69,10 @@ final class GiftFurniture implements Listener {
    c.setCancelled(true);
    var entry=ledger.read(giftId).orElseThrow();
    if(entry.state()!=GiftLedger.State.PLACED||!furniture.equals(entry.furniture()))return;
-   if(name.equals("FurnitureInteractEvent")&&p.isSneaking())p.sendMessage("DEBUG: abertura autorizada; entrega ainda bloqueada nesta etapa.");
+   if(name.equals("FurnitureInteractEvent")&&p.isSneaking()){
+    if(p.getInventory().firstEmpty()<0){p.sendMessage("Libere um espaço no inventário.");return;}
+    new GiftOpening(engine,ledger,loader).open(p,entry,f);
+   }
   }catch(Exception|LinkageError ex){
    if(gift)c.setCancelled(true);
    engine.getLogger().warning("GiftFurniture: "+ex.getClass().getSimpleName()+" "+ex.getMessage());

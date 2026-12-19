@@ -25,7 +25,7 @@ final class ZioEvents {
    Object custom=api.getMethod("byId",keyType).invoke(null,key);
    if(custom instanceof java.util.Optional<?> optional) custom=optional.orElseThrow();
    if(custom==null) throw new IllegalStateException("Item não encontrado");
-   Object built=custom.getClass().getMethod("buildItemStack").invoke(custom);
+   Object built=custom.getClass().getMethod("buildBukkitItem",Player.class).invoke(custom,player);
    if(!(built instanceof ItemStack original) || original.getType().isAir()) throw new IllegalStateException("Item inválido");
    ItemStack item=original.clone();item.setAmount(1);
    var meta=item.getItemMeta();
@@ -33,6 +33,7 @@ final class ZioEvents {
    meta.lore(List.of(Component.text("Desejamos muitas felicidades, "+player.getName()+", que seu Natal seja incrível.").decoration(TextDecoration.ITALIC,false),Component.text("EtherCraft | Natal 2026 | DEBUG")));
    meta.getPersistentDataContainer().set(new org.bukkit.NamespacedKey(engine,"gift_debug"),org.bukkit.persistence.PersistentDataType.STRING,java.util.UUID.randomUUID().toString());
    if(!item.setItemMeta(meta)) throw new IllegalStateException("Falha ao personalizar");
+   if(!key.equals(api.getMethod("getCustomItemId",ItemStack.class).invoke(null,item))) throw new IllegalStateException("Identidade CraftEngine perdida");
    if(!player.getInventory().addItem(item).isEmpty()) throw new IllegalStateException("Inventário cheio");
    sender.sendMessage("Zio: Seu presente de teste chegou!");
   } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {

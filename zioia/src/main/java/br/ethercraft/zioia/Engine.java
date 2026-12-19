@@ -100,6 +100,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   getDataFolder().mkdirs();
   getConfig().addDefault("personality","Você é uma aventureira do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
+  getConfig().addDefault("events.debug-enabled",false);
   getConfig().addDefault("chat.prefix","&l&5Zio&f: ");
   getConfig().addDefault("chat.npc-uuid","");
   getConfig().addDefault("chat.radius",5);
@@ -131,6 +132,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
    if(!cmd.getName().equalsIgnoreCase("zio")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
    switch(sub){
+    case "evento" -> {if(!cmd.getName().equalsIgnoreCase("zio"))ZioEvents.test(this,sender,args);}
     case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
     case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
     case "sincronizar" -> {syncWiki();syncPrivate();sender.sendMessage("Sincronização da Wiki e da biblioteca solicitada.");

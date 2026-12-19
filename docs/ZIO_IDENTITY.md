@@ -16,3 +16,10 @@ Código de uso único, revogável ou substituível, com limite de tentativas. Ni
 
 ## Estado
 Planejamento para ZioIdentity (V5.6 proposta). Não implica implementação, publicação de regras ou testes. V5.5.1 permanece dedicada aos fluxos experimentais de presentes.
+
+
+## V5.6 — Livro Guardião (19/12/2026)
+Cadastro web e participação em eventos não dependem de identidade Minecraft. Nick desconhecido não bloqueia cadastro nem é apagado. Mostrar: “Não vejo este nome no registro de aventureiros. Se você ainda não entrou nas terras Etherias, venha nos visitar e vamos registrar seu nome no Livro Guardião, e vamos te dar um código único para poder receber recompensas do nosso portal.”
+Catalogar nome exato e UUID somente após autenticação completa; PlayerJoinEvent isolado não comprova login AuthMe. Consultar biblioteca de APIs antes de implementar adapters. Código aleatório de alta entropia, sem expiração, revogável, uso único, privado, vinculado ao UID web e UUID catalogado. Ativação exige sessão autenticada correspondente; transação Firestore deve conferir código, UID, UUID e índice reverso, consumir código e confirmar identidade atomicamente. Não confiar no minecraftNick editável para entregas. Mudança de nick não altera UUID confirmado. Lembretes privados até confirmação. Não apagar históricos de testes anteriores.
+Recompensas ficam reservadas sem validação; durante evento, após validar, caixa na árvore; após encerramento, entrega no inventário quando online e com espaço. Ledger durável e revisão de estados ambíguos, sem reentrega automática insegura.
+Site: regras iniciais e solicitação de código no perfil já publicadas no GitHub; publicação Firebase e testes não confirmados. Serviço Java, catálogo, integração AuthMe/Floodgate, transação e build V5.6 pendentes. Não ativar entrega oficial antes da homologação.

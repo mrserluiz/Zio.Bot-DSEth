@@ -9,6 +9,37 @@ import java.util.List;
 
 /** Local administrator-only probe; no Firebase or production event writes. */
 final class ZioEvents {
+ static ItemStack build(Player player,String id) throws ReflectiveOperationException {
+  var provider=Bukkit.getPluginManager().getPlugin("CraftEngine");
+  if(provider==null||!provider.isEnabled())throw new IllegalStateException("CraftEngine indisponível");
+  var api=Class.forName("net.momirealms.craftengine.bukkit.api.CraftEngineItems",true,provider.getClass().getClassLoader());
+  var definition=api.getMethod("byId",String.class).invoke(null,id);
+  if(definition==null)throw new IllegalStateException("Item ausente: "+id);
+  var item=(ItemStack)definition.getClass().getMethod("buildBukkitItem",Player.class).invoke(definition,player);
+  if(item==null||item.getType().isAir())throw new IllegalStateException("Item inválido");
+  item=item.clone();item.setAmount(1);return item;
+ }
+ static void verify(ItemStack item,String id) throws ReflectiveOperationException {
+  var provider=Bukkit.getPluginManager().getPlugin("CraftEngine");
+  var api=Class.forName("net.momirealms.craftengine.bukkit.api.CraftEngineItems",true,provider.getClass().getClassLoader());
+  if(!id.equals(String.valueOf(api.getMethod("getCustomItemId",ItemStack.class).invoke(null,item))))throw new IllegalStateException("Identidade CraftEngine perdida");
+ }
+ static ItemStack box(Engine engine,Player player,String title,String message) throws ReflectiveOperationException {
+  var reward=build(player,"ethermoveis:natal_2026_picareta");
+  var rm=reward.getItemMeta();rm.displayName(Component.text(title));rm.lore(List.of(Component.text(message)));
+  if(!reward.setItemMeta(rm))throw new IllegalStateException("Meta recompensa");
+  verify(reward,"ethermoveis:natal_2026_picareta");
+  var box=build(player,"ethermoveis:presente_02");var bm=box.getItemMeta();
+  bm.displayName(Component.text("Presente de teste — Para: "+player.getName()));
+  bm.lore(List.of(Component.text("Amigo fictício | DEBUG"),Component.text("Não coloque nem abra esta caixa.")));
+  var pdc=bm.getPersistentDataContainer();
+  pdc.set(new org.bukkit.NamespacedKey(engine,"gift_debug"),org.bukkit.persistence.PersistentDataType.STRING,"v551");
+  pdc.set(new org.bukkit.NamespacedKey(engine,"gift_reward"),org.bukkit.persistence.PersistentDataType.BYTE_ARRAY,reward.serializeAsBytes());
+  pdc.set(new org.bukkit.NamespacedKey(engine,"gift_recipient"),org.bukkit.persistence.PersistentDataType.STRING,player.getUniqueId().toString());
+  if(!box.setItemMeta(bm))throw new IllegalStateException("Meta caixa");
+  verify(box,"ethermoveis:presente_02");
+  return box;
+ }
  static void test(Engine engine, org.bukkit.command.CommandSender sender, String[] args) {
   if (!sender.hasPermission("zioia.admin")) return;
   if (!(sender instanceof Player player)) { sender.sendMessage("Execute como jogador administrador."); return; }

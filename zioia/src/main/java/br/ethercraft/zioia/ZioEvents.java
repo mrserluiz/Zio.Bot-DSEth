@@ -43,7 +43,18 @@ final class ZioEvents {
  static void test(Engine engine, org.bukkit.command.CommandSender sender, String[] args) {
   if (!sender.hasPermission("zioia.admin")) return;
   if (!(sender instanceof Player player)) { sender.sendMessage("Execute como jogador administrador."); return; }
-  if (args.length != 2 || !args[1].equals("teste")) { sender.sendMessage("/zioia evento teste"); return; }
+  if (args.length == 2 && args[1].equals("verificar")) {
+   if (!engine.getConfig().getBoolean("events.debug-enabled", false)) return;
+   try {
+    var inspection = InventoryGuard.inspectLegacy(engine, player);
+    if (inspection.count() == 0) { sender.sendMessage("Nenhuma caixa V5.5.1 encontrada."); return; }
+    sender.sendMessage("Caixa V5.5.1: proprietário, identidade e prêmio válidos. Encantamentos: " + inspection.reward().getEnchantments());
+   } catch (Exception | LinkageError ex) {
+    sender.sendMessage("Caixa requer revisão: " + ex.getMessage());
+   }
+   return;
+  }
+  if (args.length != 2 || !args[1].equals("teste")) { sender.sendMessage("/zioia evento teste | verificar"); return; }
   if (!engine.getConfig().getBoolean("events.debug-enabled", false)) { sender.sendMessage("Debug desativado: events.debug-enabled."); return; }
   if (player.getInventory().firstEmpty() < 0) { sender.sendMessage("Libere um slot no inventário."); return; }
   try {

@@ -1,8 +1,8 @@
 name: ZioIA
-version: 0.5.5.1-TEST
+version: 0.5.5.2-TEST
 main: br.ethercraft.zioia.Engine
 api-version: '1.21'
-softdepend: [CraftEngine]
+softdepend: [CraftEngine, BetterModel]
 commands:
   zio:
     description: Converse com Zio

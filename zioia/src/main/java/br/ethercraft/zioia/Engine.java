@@ -110,6 +110,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   getConfig().addDefault("rescue.seconds",20);
   getConfig().addDefault("rescue.cooldown-minutes",30);
   getConfig().options().copyDefaults(true);saveConfig();
+  var giftDebug=new GiftDebug(this);getServer().getScheduler().runTaskTimer(this,giftDebug::poll,100L,600L);
   rescue=new Rescue(this);getServer().getPluginManager().registerEvents(this,this);
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
   wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();

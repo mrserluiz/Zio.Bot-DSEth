@@ -47,8 +47,8 @@ final class GiftLedger {
    Files.move(tmp,path(e.id()),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   } finally {Files.deleteIfExists(tmp);}
  }
- synchronized Entry registerLegacy(UUID owner,ItemStack reward)throws IOException {
-  UUID id=UUID.nameUUIDFromBytes(("zioia:v551:"+owner).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+ synchronized Entry register(UUID owner,ItemStack reward,String version)throws IOException {
+  UUID id=UUID.nameUUIDFromBytes(("zioia:"+version+":"+owner).getBytes(java.nio.charset.StandardCharsets.UTF_8));
   var old=read(id);
   if(old.isPresent()){
    Entry e=old.get();

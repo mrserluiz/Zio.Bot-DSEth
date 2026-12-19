@@ -1,0 +1,277 @@
+package br.ethercraft.zioia;
+
+import java.time.Instant;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.*;
+import org.bukkit.event.inventory.*;
+import org.bukkit.event.player.PlayerQuitEvent;
+import static br.ethercraft.zioia.GiftRecord.State.*;
+
+/** Network I/O is serialized off the Paper thread. No inventory or entity access on the worker. */
+final class EventService implements Listener {
+    private static final String LAB="zio_gift_debug/v56";
+    private final Engine plugin;
+    private final EventEngine events;
+    private final Portal db;
+    private final GuardianBook book;
+    final EventDelivery delivery;
+    private final ExecutorService io=Executors.newSingleThreadExecutor(r->{
+        var t=new Thread(r,"EtherCraft-portal");t.setDaemon(true);return t;
+    });
+    private final AtomicBoolean polling=new AtomicBoolean();
+    private final Set<UUID> retrying=new HashSet<>(),activating=new HashSet<>();
+    private final Set<String> admitted=new HashSet<>();
+    private final Map<String,Long> nextImport=new HashMap<>();
+    private final Map<String,String> sent=new HashMap<>();
+    private final String installation;
+    private String activeRun="",labPhase="";
+    private volatile boolean stopped;
+    private String health="Aguardando portal";
+    private int turn;
+    @FunctionalInterface interface Work {String run()throws Exception;}
+    EventService(Engine p,EventEngine events)throws Exception {
+        this.events=events;plugin=p;
+        var folder=p.getDataFolder().toPath();
+        db=new Portal(folder);book=new GuardianBook(p);
+        delivery=new EventDelivery(p,events);
+        var file=folder.resolve("event-installation.properties");
+        var data=EventFiles.read(file);
+        if(!data.containsKey("id")){data.setProperty("id",UUID.randomUUID().toString());EventFiles.save(file,data);}
+        installation=data.getProperty("id");
+        Bukkit.getPluginManager().registerEvents(this,p);
+        Bukkit.getScheduler().runTaskTimer(p,()->{
+            try{book.scan(player->later(player,false));}catch(Exception e){warn("Livro",e);}
+        },30,40);
+        Bukkit.getScheduler().runTaskTimer(p,this::poll,50,600);
+        Bukkit.getScheduler().runTaskTimer(p,this::tick,60,5);
+        p.getCommand("ativar").setExecutor((sender,cmd,label,args)->{
+            if(!(sender instanceof Player player))return true;
+            if(args.length!=1){sender.sendMessage("Use /ativar <código do seu próprio perfil>.");return true;}
+            var id=player.getUniqueId();
+            if(!book.allow(player)||!activating.add(id)){sender.sendMessage("Confirme o login e aguarde alguns segundos.");return true;}
+            String nick=player.getName(),code=args[0].toUpperCase(Locale.ROOT);
+            boolean lab=debug();
+            submit(player,()->{
+                if(!book.activate(db,player,id.toString(),nick,code,lab))return "Código inválido para esta conta ou já utilizado.";
+                nextImport.clear();
+                main(()->{poll();return true;});
+                return "Identidade verificada ✓";
+            },()->activating.remove(id));
+            return true;
+        });
+        p.getCommand("ativar").setTabCompleter((s,c,l,a)->List.of());
+    }
+    void stop(){stopped=true;io.shutdownNow();delivery.shutdown();}
+    private boolean debug(){return plugin.getConfig().getBoolean("events.debug-enabled",false);}
+    private <T> T main(Callable<T> op)throws Exception{
+        if(stopped)throw new InterruptedException();
+        Future<T> result=Bukkit.getScheduler().callSyncMethod(plugin,op);
+        try{return result.get(12,TimeUnit.SECONDS);}
+        catch(Exception e){result.cancel(false);throw e;}
+    }
+    private void warn(String where,Exception e){
+        String reason=e instanceof java.io.IOException&&String.valueOf(e.getMessage()).matches("HTTP [0-9]+")?e.getMessage():e.getClass().getSimpleName();
+        plugin.getLogger().warning(where+" — "+reason);
+    }
+    private void submit(CommandSender sender,Work work,Runnable done){
+        io.submit(()->{
+            String msg;
+            try{msg=db.login()?work.run():"Portal desativado. Confira firebase.properties.";}
+            catch(Exception e){warn("Portal",e);msg="Consulta indisponível. Verifique o portal antes de repetir.";}
+            String response=msg;
+            if(!stopped)Bukkit.getScheduler().runTask(plugin,()->{
+                done.run();
+                if(!(sender instanceof Player p)||p.isOnline())sender.sendMessage(response);
+            });
+        });
+    }
+    private void later(Player player,boolean chest){
+        UUID id=player.getUniqueId();
+        if(!retrying.add(id))return;
+        Bukkit.getScheduler().runTaskLater(plugin,()->{
+            retrying.remove(id);
+            if(player.isOnline())delivery.retry(player,chest);
+        },chest?2:30);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void opened(InventoryOpenEvent event){
+        if(event.getInventory().getType()==InventoryType.CHEST&&event.getPlayer() instanceof Player p)later(p,true);
+    }
+    @EventHandler public void quit(PlayerQuitEvent e){retrying.remove(e.getPlayer().getUniqueId());}
+
+    boolean command(CommandSender sender,String[] args){
+        if(args.length!=2)return false;
+        String action=args[1];
+        if(action.equals("portal")){
+            sender.sendMessage(health+" | lab "+labPhase+" | registros "+delivery.records.size());
+            var totals=new TreeMap<String,Integer>();
+            for(var r:delivery.records.values())totals.merge((r.order.lab()?"lab ":"oficial ")+r.state,1,Integer::sum);
+            sender.sendMessage(totals.toString());return true;
+        }
+        if(!Set.of("sortear","encerrar","limpar").contains(action))return false;
+        if(!debug()||!sender.hasPermission("zioia.admin")||sender instanceof Player p&&!GuardianBook.authenticated(p)){
+            sender.sendMessage("Laboratório indisponível.");return true;
+        }
+        var event=events.all().get("natal_2026");
+        if(event==null||!event.simulate()){sender.sendMessage("Simulação indisponível.");return true;}
+        submit(sender,()->{
+            var lab=db.get(LAB);
+            String state=lab.text("state");
+            String target=switch(action){
+                case "sortear" -> state.equals("registered")?"drawn":null;
+                case "encerrar" -> state.equals("pending")?"closed":null;
+                default -> Set.of("registered","drawn","pending","closed").contains(state)?"cleaning":null;
+            };
+            if(target==null)return "Etapa inválida. Estado atual "+state;
+            db.commit(lab.put("state",target));
+            if(target.equals("drawn"))return "Sorteio de teste concluído. Volte ao site e escolha os três presentes.";
+            return "Laboratório em "+target+". Confira /zioia evento portal.";
+        },this::poll);
+        return true;
+    }
+    private void poll(){
+        boolean lab=debug();
+        if(!polling.compareAndSet(false,true))return;
+        io.submit(()->{
+            String status="Portal desativado";
+            try{
+                if(!db.login())return;
+                status="Portal conectado";
+                try{book.sync(db,false);}catch(Exception e){warn("Vínculos",e);status="Falha nos vínculos";}
+                if(lab){
+                    try{book.sync(db,true);laboratory();}catch(Exception e){warn("Laboratório",e);status="Falha no laboratório";}
+                }
+                for(var e:events.all().values())if(e.enabled()){
+                    try{official(e);}catch(Exception ex){warn(e.id(),ex);status="Falha em "+e.id();}
+                }
+                publish();
+            }catch(Exception e){warn("Portal",e);status="Falha no portal";}
+            finally{
+                String report=status;
+                if(!stopped)Bukkit.getScheduler().runTask(plugin,()->health=report);
+                polling.set(false);
+            }
+        });
+    }
+    private void laboratory()throws Exception{
+        var event=events.all().get("natal_2026");
+        if(event==null||!event.simulate())return;
+        var lab=db.get(LAB);
+        if(!lab.exists())return;
+        String uid=Portal.key(lab.text("uid")),run=Portal.key(lab.text("run")),state=lab.text("state");
+        var identity=book.verified(db,uid,true);
+        List<GiftRecord.Order> orders=new ArrayList<>();
+        if(Set.of("pending","closed").contains(state)){
+            var list=lab.fields().getAsJsonObject("gifts").getAsJsonObject("arrayValue").getAsJsonArray("values");
+            if(list.size()!=3)throw new IllegalArgumentException();
+            for(int i=0;i<3;i++){
+                var fields=list.get(i).getAsJsonObject().getAsJsonObject("mapValue").getAsJsonObject("fields");
+                for(boolean npc:List.of(false,true)){
+                    var o=new GiftRecord.Order(event.id(),run,uid,i,npc,event.item(Portal.string(fields,"choice")),
+                        Portal.string(fields,"title"),Portal.string(fields,"message"),event.box(i));
+                    if(reserve(o))orders.add(o);
+                }
+            }
+        }
+        String summary=main(()->{
+            activeRun=run;labPhase=state;
+            for(var r:delivery.records.values())if(r.order.lab())r.authorized=false;
+            for(var o:orders)delivery.accept(o,identity);
+            var mine=new ArrayList<String>();var npc=new ArrayList<String>();
+            for(var r:delivery.records.values())if(r.order.run().equals(run)){
+                if(state.equals("cleaning")&&r.state!=CLEANED&&r.state!=DELIVERED)return r.state==REVIEW?"revisão":"limpando";
+                (r.order.npc()?npc:mine).add(r.state.name());
+            }
+            if(state.equals("cleaning"))return "cleaned";
+            if(orders.isEmpty())return "";
+            return (identity==null?"Aguardando ativação. ":"")+"Você — "+String.join(", ",mine)+" · Zio — "+String.join(", ",npc);
+        });
+        if(summary.equals("cleaned"))db.commit(lab.put("state","cleaned","summary","Área de teste limpa."));
+        else if(!summary.equals(lab.text("summary")))db.commit(lab.put("summary",summary));
+    }
+    /** A durable writer claim prevents a different installation from replaying a draw. */
+    private boolean reserve(GiftRecord.Order o)throws Exception {
+        if(admitted.contains(o.id()))return true;
+        var receipt=db.get("eventClaims/"+o.id());
+        boolean local=main(()->delivery.records.containsKey(o.id()));
+        if(!receipt.exists()){
+            db.commit(receipt.put("writer",installation,"uid",o.uid(),"event",o.event(),"run",o.run()));
+        }else if(!local||!receipt.text("writer").equals(installation)){
+            plugin.getLogger().warning("Reserva sem registro correspondente, revisar "+o.id());
+            return false;
+        }
+        admitted.add(o.id());return true;
+    }
+    private void official(EventEngine.Event e)throws Exception{
+        long now=System.currentTimeMillis();
+        if(nextImport.getOrDefault(e.id(),0L)>now)return;
+        String root="eventos/"+e.source();
+        var event=db.get(root);
+        if(!event.yes("sorteado"))return;
+        var rows=db.list(root+"/participantes");
+        var enrolled=new HashSet<String>();var targets=new HashSet<String>();
+        for(var row:rows){
+            enrolled.add(row.id());
+            if(!targets.add(Portal.key(row.text("sorteadoUid")))||row.id().equals(row.text("sorteadoUid")))throw new IllegalArgumentException();
+        }
+        if(!targets.equals(enrolled))throw new IllegalArgumentException();
+        for(var row:rows){
+            String uid=row.text("sorteadoUid");
+            String path="eventRewards/"+uid+"/entries/"+e.id();
+            if(!sent.containsKey(path)){
+                var badge=db.get(path);
+                if(!badge.exists())db.commit(badge.put("event",e.name(),"state","RESERVED"));
+                sent.put(path,badge.exists()?badge.text("state"):"RESERVED");
+            }
+            if(!row.yes("finalizado")&&Instant.now().isBefore(e.start()))continue;
+            String item=row.yes("finalizado")?row.text("escolha"):"PICARETA";
+            String title=row.text("item").strip(),lore=row.text("mensagem").strip();
+            var order=new GiftRecord.Order(e.id(),"",uid,0,false,e.item(item),
+                title.isEmpty()?"Picareta de Natal 26":title,
+                lore.isEmpty()?"Desejamos muitas felicidades, "+row.text("sorteadoNick")+", que seu Natal seja incrível.":lore,e.box(0));
+            if(!reserve(order))continue;
+            var verified=book.verified(db,uid,false);
+            main(()->{if(events.all().get(e.id())==e)delivery.accept(order,verified);return true;});
+        }
+        nextImport.put(e.id(),now+300000);
+    }
+    private void publish()throws Exception{
+        var updates=main(()->{
+            var result=new HashMap<String,String>();
+            for(var r:delivery.records.values())if(!r.order.lab()&&admitted.contains(r.order.id()))
+                result.put("eventRewards/"+r.order.uid()+"/entries/"+r.order.event(),r.state.name());
+            return result;
+        });
+        for(var entry:updates.entrySet()){
+            String key=entry.getKey(),value=entry.getValue();
+            if(value.equals(sent.get(key)))continue;
+            var badge=db.get(key);
+            if(!badge.text("state").equals("DELIVERED"))db.commit(badge.put("state",value));
+            sent.put(key,value);
+        }
+    }
+    private void tick(){
+        var list=new ArrayList<>(delivery.records.values());
+        if(list.isEmpty())return;
+        for(int i=0;i<list.size();i++){
+            var r=list.get(Math.floorMod(turn++,list.size()));
+            if(r.terminal())continue;
+            var e=events.all().get(r.order.event());
+            if(e==null)continue;
+            boolean lab=r.order.lab();
+            if(lab&&(!debug()||!activeRun.equals(r.order.run())))continue;
+            String phase=lab?labPhase:e.phase(Instant.now());
+            boolean clean=lab&&phase.equals("cleaning"),closed=lab?phase.equals("closed"):phase.equals("fallback");
+            if(!clean&&!closed&&(!phase.equals(lab?"pending":"delivery")||r.state!=RESERVED||!r.authorized))continue;
+            if(closed&&r.state!=TREE&&r.state!=RESERVED)continue;
+            try{delivery.advance(r,closed,clean);}catch(Exception ex){delivery.warn(r,ex);}
+            return;
+        }
+    }
+}

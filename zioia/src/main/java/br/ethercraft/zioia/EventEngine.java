@@ -8,11 +8,20 @@ final class EventEngine {
  record Region(String id,String world,int x1,int y1,int z1,int x2,int y2,int z2) {
   boolean contains(String w,int x,int y,int z){return world.equals(w)&&x>=x1&&x<=x2&&y>=y1&&y<=y2&&z>=z1&&z<=z2;}
  }
- record Event(String id,String name,boolean enabled,Instant start,Instant end,List<Region> regions){
+ record Event(String id,String name,boolean enabled,Instant start,Instant end,List<Region> regions,String source,Map<String,String> items,List<String> boxes,
+              boolean login,boolean chest,boolean collect,boolean simulate){
+  String item(String key){return Objects.requireNonNull(items.get(key),"Equipamento ausente");}
+  String box(int index){return boxes.get(index%boxes.size());}
   String phase(Instant now){return !enabled?"disabled":now.isBefore(start)?"scheduled":now.isBefore(end)?"delivery":"fallback";}
  }
  private final Engine plugin;
- private Map<String,Event> events=Map.of();
+ private volatile Map<String,Event> events=Map.of();
+ Map<String,Event> all(){return events;}
+ private final Map<String,String> defaults=Map.ofEntries(
+  Map.entry("CAPACETE","capacete"),Map.entry("PEITORAL","peitoral"),Map.entry("CALÇA","calca"),
+  Map.entry("BOTA","botas"),Map.entry("ESPADA","espada"),Map.entry("PICARETA","picareta"),
+  Map.entry("LANÇA","lanca"),Map.entry("MARTELO","maca"),Map.entry("PÁ","pa"),
+  Map.entry("ENXADA","enxada"),Map.entry("MACHADO","machado"));
  EventEngine(Engine plugin){this.plugin=plugin;}
  void reload() throws Exception {
   Path dir=plugin.getDataFolder().toPath().resolve("events");Files.createDirectories(dir);
@@ -34,10 +43,29 @@ final class EventEngine {
     Region r=new Region(rid,world,coord(a,"x"),coord(a,"y"),coord(a,"z"),coord(b,"x"),coord(b,"y"),coord(b,"z"));
     if(r.x1()>r.x2()||r.y1()>r.y2()||r.z1()>r.z2())throw new IllegalArgumentException("Inverted region");
     for(Region q:regions)if(q.world().equals(world)&&r.x1()<=q.x2()&&r.x2()>=q.x1()&&r.y1()<=q.y2()&&r.y2()>=q.y1()&&r.z1()<=q.z2()&&r.z2()>=q.z1())throw new IllegalArgumentException("Overlapping regions");
+    long size=(1L+r.x2()-r.x1())*(1L+r.y2()-r.y1())*(1L+r.z2()-r.z1());
+    if(Math.abs((long)r.x1())>30000000||Math.abs((long)r.x2())>30000000||Math.abs((long)r.z1())>30000000||
+       Math.abs((long)r.z2())>30000000||r.y1() < -2048||r.y2()>2048||size>4096||regions.size()>=16)
+      throw new IllegalArgumentException("Region too large");
     regions.add(r);
    }
    if(regions.isEmpty())throw new IllegalArgumentException("No regions");
-   next.put(id,new Event(id,y.getString("event.name",id),y.getBoolean("event.enabled"),start,end,List.copyOf(regions)));
+   if(!y.getBoolean("event.delivery.owner-only",true)||!y.getBoolean("event.delivery.require-verified-identity",true)
+       ||!y.getBoolean("event.fallback.require-free-slot",true)||y.getBoolean("event.fallback.expire-rewards",false))
+       throw new IllegalArgumentException("Unsafe event policy");
+   var items=new HashMap<String,String>();
+   if(id.equals("natal_2026"))defaults.forEach((k,v)->items.put(k,"ethermoveis:natal_2026_"+v));
+   var catalog=y.getConfigurationSection("event.items");
+   if(catalog!=null)for(String k:catalog.getKeys(false))items.put(k,catalog.getString(k));
+   var boxes=y.getStringList("event.boxes");
+   if(boxes.isEmpty()&&id.equals("natal_2026"))boxes=List.of("ethermoveis:presente_02","ethermoveis:presente_03","ethermoveis:presente_04");
+   String source=Portal.key(y.getString("event.source",id.equals("natal_2026")?"amigo-secreto-2026":id));
+   if(items.isEmpty()||boxes.isEmpty()||next.values().stream().anyMatch(e->source.equals(e.source())))throw new IllegalArgumentException("Invalid source or catalog");
+   boolean fallback=y.getBoolean("event.fallback.enabled",true);
+   next.put(id,new Event(id,y.getString("event.name",id),y.getBoolean("event.enabled"),start,end,List.copyOf(regions),
+    source,Map.copyOf(items),List.copyOf(boxes),fallback&&y.getBoolean("event.fallback.deliver-on-login",true),
+    fallback&&y.getBoolean("event.fallback.retry-on-chest-open",true),fallback&&y.getBoolean("event.fallback.collect-unclaimed",true),
+    y.getBoolean("event.debug.allow-date-simulation",true)));
   }}
   events=Map.copyOf(next);
  }

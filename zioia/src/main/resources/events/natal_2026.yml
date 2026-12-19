@@ -1,6 +1,7 @@
-# Template: not loaded until EventEngine is implemented.
 event:
   id: natal_2026
+  source: amigo-secreto-2026
+  boxes: ["ethermoveis:presente_02", "ethermoveis:presente_03", "ethermoveis:presente_04"]
   name: "Natal 2026"
   enabled: false
   timezone: America/Sao_Paulo
@@ -15,7 +16,7 @@ event:
         max: {x: -514, y: 69, z: 930}
     require-verified-identity: true
     owner-only: true
-    replace-decoration: true
+    replace-decoration: false
   fallback:
     enabled: true
     collect-unclaimed: true
@@ -24,6 +25,6 @@ event:
     require-free-slot: true
     expire-rewards: false
   debug:
-    enabled: false
+    # O laboratório requer events.debug-enabled no config.yml.
     isolate-rewards: true
     allow-date-simulation: true

@@ -7,12 +7,13 @@ import org.bukkit.event.*;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
-/** Debug-only adapter; opening is deliberately blocked until claim delivery is wired. */
+/** Shared CraftEngine listener. Legacy boxes keep their original ledger. */
 final class GiftFurniture implements Listener {
  private final Engine engine;
  private final GiftLedger ledger;
  private ClassLoader loader;
- GiftFurniture(Engine e){engine=e;ledger=new GiftLedger(e);}
+ private final EventDelivery delivery;
+ GiftFurniture(Engine e,EventDelivery d){delivery=d;engine=e;ledger=new GiftLedger(e);}
  private Object call(Object o,String name)throws ReflectiveOperationException{return o.getClass().getMethod(name).invoke(o);}
  private UUID id(Player p,String version){return UUID.nameUUIDFromBytes(("zioia:"+version+":"+p.getUniqueId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));}
  @SuppressWarnings("unchecked")
@@ -32,6 +33,7 @@ final class GiftFurniture implements Listener {
   boolean gift=false;
   try{
    Object f=call(event,"furniture");
+   if(delivery!=null&&delivery.handle(name,event,c,f))return;
    Object source=call(f,"sourceItem");
    if(source==null)return;
    Object raw=call(source,"getBukkitItem");

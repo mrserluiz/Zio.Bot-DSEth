@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Engine extends JavaPlugin implements org.bukkit.event.Listener {
  private Rescue rescue;
  private EventEngine eventEngine;
+ private EventService eventService;
  String speak(String s){return reply(s);}
  private boolean nearNpc(org.bukkit.entity.Player p){
   if(!p.isOnline()||p.getScoreboardTags().contains("zio_tutorial")||p.getScoreboardTags().contains("zio_cutscene"))return false;
@@ -102,6 +103,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   getConfig().addDefault("personality","Você é uma aventureira do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
   getConfig().addDefault("events.debug-enabled",false);
+  getConfig().addDefault("identity.reminder-minutes",30);
   getConfig().addDefault("chat.prefix","&l&5Zio&f: ");
   getConfig().addDefault("chat.npc-uuid","");
   getConfig().addDefault("chat.radius",5);
@@ -112,8 +114,10 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   getConfig().addDefault("rescue.cooldown-minutes",30);
   getConfig().options().copyDefaults(true);saveConfig();
   eventEngine=new EventEngine(this);try{eventEngine.reload();}catch(Exception e){getLogger().warning("EventEngine: configuração inválida; eventos desativados.");}
-  new GiftFurniture(this).register();
-  var giftDebug=new GiftDebug(this);getServer().getScheduler().runTaskTimer(this,giftDebug::poll,100L,600L);
+  try{eventService=new EventService(this,eventEngine);}
+  catch(Exception ex){getLogger().severe("Serviço de eventos indisponível: "+ex.getClass().getSimpleName());}
+  new GiftFurniture(this,eventService==null?null:eventService.delivery).register();
+
   rescue=new Rescue(this);getServer().getPluginManager().registerEvents(this,this);
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
   wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();
@@ -136,7 +140,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
    Path root=getDataFolder().toPath().toAbsolutePath(), bin=root.resolve("llama-cli"), model=root.resolve("models/llama-3.2-3b-instruct-q4_k_m.gguf");
    if(!cmd.getName().equalsIgnoreCase("zio")&&!sender.hasPermission("zioia.admin")){sender.sendMessage("Sem permissão.");return true;}
    switch(sub){
-    case "evento" -> {if(!cmd.getName().equalsIgnoreCase("zio"))if(!eventEngine.command(sender,args))ZioEvents.test(this,sender,args);}
+    case "evento" -> {if(!cmd.getName().equalsIgnoreCase("zio"))if((eventService==null||!eventService.command(sender,args))&&!eventEngine.command(sender,args))ZioEvents.test(this,sender,args);}
     case "artigos" -> wiki.entries.stream().filter(Narrative::valid).forEach(e->sender.sendMessage(e.title()+" | "+e.source()));
     case "buscar" -> {var e=findArticle(String.join(" ",java.util.Arrays.copyOfRange(args,1,args.length)));sender.sendMessage(e==null?"Sem resultado":e.title()+" | "+e.source());}
     case "sincronizar" -> {syncWiki();syncPrivate();sender.sendMessage("Sincronização da Wiki e da biblioteca solicitada.");
@@ -210,5 +214,5 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
     default -> sender.sendMessage("/zioai status | diagnostico | permissoes | carregar | descarregar | perguntar | benchmark | conhecimento | esquecer | metricas | wiki | sincronizar | artigos | buscar");
    }return true;
  }
- @Override public void onDisable(){closing=true;getServer().getServicesManager().unregisterAll(this);enabled=false;Process p=process;if(p!=null)p.destroyForcibly();if(worker!=null)worker.shutdownNow();}
+ @Override public void onDisable(){if(eventService!=null)eventService.stop();closing=true;getServer().getServicesManager().unregisterAll(this);enabled=false;Process p=process;if(p!=null)p.destroyForcibly();if(worker!=null)worker.shutdownNow();}
 }

@@ -36,7 +36,7 @@ final class GiftOpening {
    try{deliver(id,owner);}catch(Exception ex){engine.getLogger().warning("Gift claim requires review: "+id+" "+ex);}
   },60L);
  }
- private Object spawn(Location loc,Player p){
+ Object spawn(Location loc,Player p){
   Object tracker=null;
   try{
    var bm=Bukkit.getPluginManager().getPlugin("BetterModel");
@@ -74,7 +74,7 @@ final class GiftOpening {
   ledger.confirmReviewedDelivery(id,owner);
   p.sendMessage("Zio: Feliz Natal! Seu presente foi entregue.");
  }
- private int count(Player p,NamespacedKey key,UUID id){
+ static int count(Player p,NamespacedKey key,UUID id){
   int n=0;
   for(var item:p.getInventory().getContents())if(item!=null&&item.hasItemMeta()&&id.toString().equals(item.getItemMeta().getPersistentDataContainer().get(key,PersistentDataType.STRING)))n+=item.getAmount();
   return n;

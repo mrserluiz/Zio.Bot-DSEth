@@ -31,9 +31,9 @@ final class ZioEvents {
   verify(reward,"ethermoveis:natal_2026_picareta");
   var box=build(player,"ethermoveis:presente_02");var bm=box.getItemMeta();
   bm.displayName(Component.text("Presente de teste — Para: "+player.getName()));
-  bm.lore(List.of(Component.text("Amigo fictício | DEBUG"),Component.text("Não coloque nem abra esta caixa.")));
+  bm.lore(List.of(Component.text("Amigo fictício | DEBUG"),Component.text("Coloque no chão e agache para abrir.")));
   var pdc=bm.getPersistentDataContainer();
-  pdc.set(new org.bukkit.NamespacedKey(engine,"gift_debug"),org.bukkit.persistence.PersistentDataType.STRING,"v551");
+  pdc.set(new org.bukkit.NamespacedKey(engine,"gift_debug"),org.bukkit.persistence.PersistentDataType.STRING,"v552");
   pdc.set(new org.bukkit.NamespacedKey(engine,"gift_reward"),org.bukkit.persistence.PersistentDataType.BYTE_ARRAY,reward.serializeAsBytes());
   pdc.set(new org.bukkit.NamespacedKey(engine,"gift_recipient"),org.bukkit.persistence.PersistentDataType.STRING,player.getUniqueId().toString());
   if(!box.setItemMeta(bm))throw new IllegalStateException("Meta caixa");

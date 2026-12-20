@@ -130,7 +130,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
    if(!sender.hasPermission("zioia.chat")){sender.sendMessage("Sem permissão para conversar com Zio.");return true;}
    if(args.length==0){sender.sendMessage(reply("Olá, aventureiro(a)! O que deseja saber?"));return true;}
    if(sender instanceof org.bukkit.entity.Player p){long now=System.currentTimeMillis();if(now-lastChat.getOrDefault(p.getUniqueId(),0L)<2000){sender.sendMessage(reply("Um instante, por favor!"));return true;}lastChat.put(p.getUniqueId(),now);while(lastChat.size()>1000)lastChat.remove(lastChat.keySet().iterator().next());}
-   String[] forwarded=new String[args.length+1];forwarded[0]="perguntar";System.arraycopy(args,0,forwarded,1,args.length);
+   String[] forwarded=args[0].equalsIgnoreCase("perguntar")?args:new String[args.length+1];if(forwarded!=args){forwarded[0]="perguntar";System.arraycopy(args,0,forwarded,1,args.length);}
    return handle(sender,cmd,label,forwarded);
   });
   getCommand("zioai").setExecutor(this::handle);
@@ -186,8 +186,11 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
      if(direct==null)direct=facts.get(key);
      if(direct==null&&!bench)direct=Intent.identity(key)?facts.get("quem e voce"):null;
      if(!bench&&direct!=null){rulesHits++;bounded(history,user,prompt+" / "+direct);sender.sendMessage(reply(direct));break;}
+     String grounded=bench?null:Narrative.grounded(key,wiki.entries);
+     if(grounded!=null){rulesHits++;remember(user,prompt+" / "+grounded);sender.sendMessage(reply(grounded));break;}
      Wiki.Entry article=bench?null:findArticle(key);
-     if(article!=null){rulesHits++;sender.sendMessage(reply(narrative(article)));break;}
+     if(article!=null){rulesHits++;String answer=narrative(article);remember(user,prompt+" / "+answer);sender.sendMessage(reply(answer));break;}
+     if(!bench&&(Narrative.beverage(key)||key.matches("^(como|qual|quais|onde|quanto|quando|o que|me ensina)\\b.*"))){sender.sendMessage(reply("Ainda não encontrei uma orientação confiável sobre isso. Pode explicar melhor?"));break;}
      
      String previous=bench?"":recall(user);
      String cached=previous.isEmpty()?cache.get(prompt):null;
@@ -205,9 +208,9 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
       try{out=Files.createTempFile(root,"inference-",".txt");err=Files.createTempFile(root,"stderr-",".txt");if(closing||!enabled)throw new IllegalStateException();
        p=new ProcessBuilder(bin.toString(),"-m",model.toString(),"-t","1","-tb","1","-c","2048","-n","64","--temp","0.3","-p",fullPrompt,"-no-cnv","--no-display-prompt").redirectError(err.toFile()).redirectOutput(out.toFile()).start();process=p;
        if(closing||!enabled){p.destroyForcibly();throw new IllegalStateException();}
-       if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning(new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8));}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
+       if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning("Motor de inferência retornou erro.");}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
-      String answer=result;
+      String answer=bench?result:result.split("(?i)\\n|Pergunta:|Jogador:|Zio:",2)[0].trim();
       String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{thinking.cancel();if(local && sender instanceof org.bukkit.entity.Player lp && !nearNpc(lp)){lp.sendActionBar(net.kyori.adventure.text.Component.empty());return;}if(sender instanceof org.bukkit.entity.Player recipient && recipient.isOnline())recipient.sendActionBar(net.kyori.adventure.text.Component.empty());if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(bench?msg:reply(answer.startsWith("Falha")||answer.startsWith("Motor")||answer.startsWith("Tempo")||answer.equals("Resposta vazia.")?"Não consigo conversar agora, aventureiro.":answer)); });}catch(RuntimeException ignored){}
      });
     }

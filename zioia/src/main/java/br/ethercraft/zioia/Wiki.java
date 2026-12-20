@@ -14,8 +14,8 @@ final class Wiki {
  volatile List<Entry> entries=List.of();
  volatile String status="Sem sincronização";
  Wiki(Path root){this(root,"https://ethercraftmc.web.app","https://mrserluiz.github.io/EtherCraft",true);}
- Wiki(Path root,String primary,String fallback,boolean enabled){this.root=root;this.primary=base(primary);this.fallback=base(fallback);this.fallbackEnabled=enabled;}
- private static String base(String s){var u=URI.create(s);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null)throw new IllegalArgumentException("URL HTTPS inválida");return s.replaceAll("/+$", "");}
+ Wiki(Path root,String primary,String fallback,boolean enabled){this.root=root;this.primary=base(primary,"https://ethercraftmc.web.app");this.fallback=base(fallback,"https://mrserluiz.github.io/EtherCraft");this.fallbackEnabled=enabled;}
+ private static String base(String s,String def){try{if(s==null||s.isBlank())return def;var u=URI.create(s.trim());if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null)return def;return s.trim().replaceAll("/+$","");}catch(IllegalArgumentException ex){return def;}}
  private String source(String t,JsonObject o){String id=str(o,"id");return primary+"/pages/wiki/"+t+".html"+(id.matches("[a-zA-Z0-9_-]+")?"#"+id:"");}
  private List<Entry> category(String url,String t)throws Exception{var list=new ArrayList<Entry>();for(var e:JsonParser.parseString(read(url)).getAsJsonArray())add(list,e.getAsJsonObject(),t,source(t,e.getAsJsonObject()));if(list.isEmpty())throw new java.io.IOException("Categoria vazia");return list;}
  private List<Entry> unique(List<Entry> list){var map=new LinkedHashMap<String,Entry>();for(var e:list){String src=e.source();String key=src.contains("#")?src:src+"|"+e.title().trim().toLowerCase(Locale.ROOT);map.putIfAbsent(key,e);}return List.copyOf(map.values());}
@@ -40,7 +40,7 @@ final class Wiki {
   String title=str(o,"titulo");if(title.isBlank())title=str(o,"nome");
   String id=str(o,"id"),body=str(o,"descricao");
   if(title.isBlank()||body.isBlank()||id.contains("exemplo")||title.toLowerCase(Locale.ROOT).contains("exemplo")||body.startsWith("Modelo inicial")||body.startsWith("Área destinada")||body.startsWith("Área dedicada"))return;
-  for(String k:List.of("subtitulo","efeito","aplicacao","destaques","drop","resultado","ingredientes","grade","tags"))if(o.has(k))body+=" | "+k+": "+o.get(k);
+  for(String k:List.of("subtitulo","efeito","aplicacao","destaques","drop","resultado","ingredientes","grade","tags","conselho","procedimento","passos"))if(o.has(k))body+=" | "+k+": "+o.get(k);
   list.add(new Entry(title,body.substring(0,Math.min(16000,body.length())),source));
  }
  void load(){try{Entry[] a=new Gson().fromJson(Files.readString(root.resolve("wiki-cache.json")),Entry[].class);entries=unique(Arrays.stream(a).map(this::canonical).toList());status="Cache local";}catch(Exception ignored){}}

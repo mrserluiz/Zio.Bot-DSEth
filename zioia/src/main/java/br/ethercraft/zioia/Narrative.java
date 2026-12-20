@@ -18,5 +18,15 @@ final class Narrative {
  static Wiki.Entry find(String q,List<Wiki.Entry> entries){String n=" "+norm(q)+" ";Set<String> w=words(q);Wiki.Entry best=null;int max=0,second=0;
  for(var e:entries){if(!valid(e))continue;String title=norm(e.title());int score=n.contains(" "+title+" ")?100:0;var tw=words(e.title());var bw=words(e.body());for(String x:w){if(tw.contains(x))score+=4;else if(bw.contains(x))score+=2;}if(title.equals("derrubada de arvores")&&w.contains("arvore")&&(w.contains("derrubar")||w.contains("inteira")))score+=12;if(title.equals("cavalo companheiro")&&w.contains("cavalo"))score+=5;if(title.equals("mineracao em veia")&&(w.contains("veinminer")||w.contains("veio")))score+=8;if(score>max){second=max;max=score;best=e;}else second=Math.max(second,score);}
  return max>=8&&max>second?best:null;}
+ static boolean beverage(String q){return norm(q).matches(".*\\b(bebidas?|barris|barril|envelhec[a-z]*|cervejas?|vinhos?|destil[a-z]*|ferment[a-z]*)\\b.*");}
+ static String grounded(String q,List<Wiki.Entry> entries){
+  if(beverage(q)){
+   String n=norm(q);var matches=entries.stream().filter(Narrative::valid).filter(e->norm(e.title()).length()>5&&n.contains(norm(e.title()))&&norm(e.body()).contains("barril")).toList();
+   if(matches.size()==1)return matches.get(0).body().split(" \\| ",2)[0];
+   if(n.matches(".*\\b(envelhec[a-z]*|barril|barris)\\b.*")&&entries.stream().anyMatch(e->norm(e.body()).contains("envelheca")&&norm(e.body()).contains("barril")))return "O envelhecimento é feito em barris de madeira. Qual bebida você está preparando?";
+   if(matches.size()>1)return "Qual variante da bebida você está preparando?";
+  }
+  return null;
+ }
  static String answer(Wiki.Entry e){return answers.getOrDefault(norm(e.title()),e.body().split(" \\| ",2)[0].replaceAll("(?i)\\bsistema de\\s+","").replaceAll("(?i)\\bplugin\\b","").trim());}
 }

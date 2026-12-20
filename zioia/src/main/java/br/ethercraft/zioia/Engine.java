@@ -72,7 +72,11 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   facts.clear();facts.put("quem e voce","Sou a Zio! Uma aventureira sempre disposta a ajudar.");
   facts.put("ip bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
   facts.put("como entrar pelo bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
-  facts.put("site","https://mrserluiz.github.io/EtherCraft/");
+  getConfig().addDefault("site.primary-url","https://ethercraftmc.web.app");
+  getConfig().addDefault("site.fallback-url","https://mrserluiz.github.io/EtherCraft");
+  getConfig().addDefault("site.fallback-enabled",true);
+  getConfig().options().copyDefaults(true);saveConfig();
+  facts.put("site",getConfig().getString("site.primary-url")+"/");
   Path file=getDataFolder().toPath().resolve("knowledge.properties");
   try{if(!Files.exists(file))Files.writeString(file,"# Pergunta=Resposta oficial. Use perguntas normalizadas sem acentos.\\n".replace("\\n","\n"),java.nio.charset.StandardCharsets.UTF_8);
    var props=new java.util.Properties();try(var reader=Files.newBufferedReader(file)){props.load(reader);}
@@ -120,7 +124,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
 
   rescue=new Rescue(this);getServer().getPluginManager().registerEvents(this,this);
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
-  wiki=new Wiki(getDataFolder().toPath());wiki.load();loadFacts();
+  wiki=new Wiki(getDataFolder().toPath(),getConfig().getString("site.primary-url"),getConfig().getString("site.fallback-url"),getConfig().getBoolean("site.fallback-enabled"));wiki.load();loadFacts();
   knowledge=new PrivateKnowledge(getDataFolder().toPath());
   getServer().getScheduler().runTaskTimer(this,this::syncPrivate,20L,6000L);
   getServer().getServicesManager().register(Engine.class,this,this,org.bukkit.plugin.ServicePriority.Normal);

@@ -17,10 +17,10 @@ final class EventDelivery {
     private final Path dir;
     private final NamespacedKey tag,claim;
     final Map<String,GiftRecord> records=new LinkedHashMap<>();
-    private final Map<String,Object> trackers=new HashMap<>();
+    private final Map<String,GiftBurst> trackers=new HashMap<>();
     private final Map<UUID,Long> clicked=new HashMap<>();
     private final EventEngine events;
-    private int cursor;
+    
     private static final String CE="net.momirealms.craftengine.";
     EventDelivery(Engine p,EventEngine events)throws Exception {
         plugin=p;this.events=events;
@@ -69,13 +69,16 @@ final class EventDelivery {
         return r;
     }
     private Location free(EventEngine.Event e){
-        for(var area:e.regions()){
+        var areas=new ArrayList<>(e.regions());Collections.shuffle(areas);
+        for(var area:areas){
             World w=Bukkit.getWorld(area.world());
             if(w==null)continue;
             int nx=area.x2()-area.x1()+1,nz=area.z2()-area.z1()+1,total=nx*nz*(area.y2()-area.y1()+1);
-            int start=Math.floorMod(cursor++,total);
+            var cells=new ArrayList<Integer>(total);
+            for(int n=0;n<total;n++)cells.add(n);
+            Collections.shuffle(cells);
             for(int i=0;i<Math.min(total,128);i++){
-                int j=(start+i)%total,x=area.x1()+j%nx,y=area.y1()+j/nx/nz,z=area.z1()+j/nx%nz;
+                int j=cells.get(i),x=area.x1()+j%nx,y=area.y1()+j/nx/nz,z=area.z1()+j/nx%nz;
                 if(y<=w.getMinHeight()||y+1>=w.getMaxHeight()||!w.isChunkGenerated(x>>4,z>>4))continue;
                 if(!w.isChunkLoaded(x>>4,z>>4)){w.getChunkAtAsync(x>>4,z>>4,false);continue;}
                 if(!w.getBlockAt(x,y-1,z).getType().isSolid()||!w.getBlockAt(x,y,z).isEmpty()||!w.getBlockAt(x,y+1,z).isEmpty())continue;
@@ -188,8 +191,8 @@ final class EventDelivery {
     }
     void warn(GiftRecord r,Exception e){plugin.getLogger().warning("Entrega "+r.order.id()+" "+r.state+" "+e.getClass().getSimpleName());}
     private void close(String id){
-        Object tracker=trackers.remove(id);
-        if(tracker!=null)try{call(tracker,"close");}catch(Exception ignored){}
+        var tracker=trackers.remove(id);
+        if(tracker!=null)try{tracker.close();}catch(Exception ignored){}
     }
     void shutdown(){for(String id:List.copyOf(trackers.keySet()))close(id);}
     boolean handle(String name,Event event,Cancellable c,Object f)throws Exception{
@@ -237,8 +240,11 @@ final class EventDelivery {
         if(box){give(r,p,item,true);return true;}
         r.save(QUEUED,null);
         r.animating=true;
-        var visual=new GiftOpening(plugin,null,null).spawn(at,p);
-        if(visual!=null)trackers.put(id,visual);
+        try{
+            var visual=new GiftBurst(at,ZioEvents.build(p,r.order.box()),item.clone(),r.order.box());
+            visual.runTaskTimer(plugin,0L,1L);
+            trackers.put(id,visual);
+        }catch(Exception|LinkageError ex){plugin.getLogger().warning("Efeito indisponível: "+ex.getClass().getSimpleName());}
         Bukkit.getScheduler().runTaskLater(plugin,()->{
             close(r.order.id());r.animating=false;
             if(r.state!=QUEUED||!enabled(r)||!GuardianBook.authenticated(p)||!r.usable(p.getUniqueId())||p.isDead())return;

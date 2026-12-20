@@ -15,10 +15,41 @@ final class GiftBurst extends BukkitRunnable {
     private final List<Display> parts=new ArrayList<>();
     private ItemDisplay shell,prize;
     private int age;
+    private final String model;
+    private AutoCloseable tracker;
+
+    private AutoCloseable openModel(){
+        AutoCloseable handle=null;
+        try{
+            var bm=Bukkit.getPluginManager().getPlugin("BetterModel");
+            if(bm==null||!bm.isEnabled())return null;
+            var cl=bm.getClass().getClassLoader();
+            var api=cl.loadClass("kr.toxicity.model.api.BetterModel");
+            var adapter=cl.loadClass("kr.toxicity.model.api.bukkit.platform.BukkitAdapter");
+            var location=cl.loadClass("kr.toxicity.model.api.platform.PlatformLocation");
+            var player=cl.loadClass("kr.toxicity.model.api.platform.PlatformPlayer");
+            var renderer=((Optional<?>)api.getMethod("model",String.class).invoke(null,model)).orElseThrow();
+            var floor=at.clone().subtract(0,.38,0);
+            handle=(AutoCloseable)renderer.getClass().getMethod("create",location)
+                .invoke(renderer,adapter.getMethod("adapt",Location.class).invoke(null,floor));
+            var spawn=handle.getClass().getMethod("spawn",player);
+            var adapt=adapter.getMethod("adapt",org.bukkit.entity.Player.class);
+            for(var viewer:at.getWorld().getPlayers())
+                if(viewer.getLocation().distanceSquared(at)<=32*32)spawn.invoke(handle,adapt.invoke(null,viewer));
+            if(!Boolean.TRUE.equals(handle.getClass().getMethod("animate",String.class).invoke(handle,"exploboom")))
+                throw new IllegalStateException("exploboom");
+            return handle;
+        }catch(Exception|LinkageError e){
+            if(handle!=null)try{handle.close();}catch(Exception ignored){}
+            Bukkit.getLogger().warning("GiftBurst fallback "+model+" "+e.getClass().getSimpleName());
+            return null;
+        }
+    }
 
     GiftBurst(Location floor,ItemStack box,ItemStack reward,String variant){
         at=floor.clone().add(0,.38,0);
         at.setYaw(0);at.setPitch(0);
+        model="xmas_gift_"+variant.substring(variant.lastIndexOf('_')+1);
         this.box=box;this.reward=reward;
         color=switch(variant.substring(variant.lastIndexOf('_')+1)){
             case "00" -> Material.RED_WOOL;
@@ -48,6 +79,8 @@ final class GiftBurst extends BukkitRunnable {
         shell.remove();parts.clear();
         cube(color);cube(Material.GOLD_BLOCK);cube(Material.GOLD_BLOCK);
         for(int i=0;i<4;i++){cube(color);cube(Material.GOLD_BLOCK);}
+    }
+    private void reveal(){
         prize=part(ItemDisplay.class);
         prize.setItemStack(reward);
         prize.setBillboard(Display.Billboard.VERTICAL);
@@ -64,16 +97,22 @@ final class GiftBurst extends BukkitRunnable {
         int t=age++;
         World world=at.getWorld();
         if(t==0){
-            shell=part(ItemDisplay.class);shell.setItemStack(box);
+            tracker=openModel();
+            if(tracker==null){shell=part(ItemDisplay.class);shell.setItemStack(box);}
             world.playSound(at,Sound.BLOCK_NOTE_BLOCK_PLING,.8f,1.3f);
         }
+        if(tracker!=null){
+            if(t==10)world.playSound(at,Sound.ENTITY_FIREWORK_ROCKET_LAUNCH,.7f,1.3f);
+            if(t<18)return;
+            if(t==18)reveal();
+        }else{
         if(t<12){
             float shake=(float)Math.sin(t*1.7)*t*.017f;
             pose(shell,new Matrix4f().rotateZ(shake).scale(1+t*.012f));
             world.spawnParticle(Particle.END_ROD,at,2,.28,.25,.28,.015);
             return;
         }
-        if(t==12)burst();
+        if(t==12){burst();reveal();}
         float u=(t-12)/21f;
         if(u<=1){
             float shrink=Math.min(1,4*(1-u));
@@ -89,7 +128,8 @@ final class GiftBurst extends BukkitRunnable {
                 pose(parts.get(4+2*i),block(side,0,0,0,.15f,.59f,.09f));
             }
         }else if(t==34)for(int i=0;i<11;i++)parts.get(i).remove();
-        float v=Math.min(1,(t-12)/18f);
+        }
+        float v=Math.min(1,(t-(tracker==null?12:18))/18f);
         float y=1.05f*v+2.5f*v*(1-v)+.06f*(float)Math.sin(t*.4);
         pose(prize,new Matrix4f().translate(0,y,0).rotateY(6.283185f*v)
             .scale(.82f*Math.min(1,(60-t)/8f)));
@@ -99,6 +139,7 @@ final class GiftBurst extends BukkitRunnable {
     }
     void close(){
         cancel();
+        if(tracker!=null){try{tracker.close();}catch(Exception ignored){}tracker=null;}
         for(Display d:parts)d.remove();
         parts.clear();
     }

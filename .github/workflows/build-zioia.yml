@@ -18,6 +18,6 @@ jobs:
       - run: mvn -B -f zioia/pom.xml clean verify
       - uses: actions/upload-artifact@v4
         with:
-          name: ZioIA-0.5.6.2-TEST
-          path: zioia/target/zioia-0.5.6.2-TEST.jar
+          name: ZioIA-0.5.6.3-TEST
+          path: zioia/target/zioia-0.5.6.3-TEST.jar
           if-no-files-found: error

@@ -33,7 +33,7 @@ final class Wiki {
   String id=str(o,"id"),body=str(o,"descricao");
   if(title.isBlank()||body.isBlank()||id.contains("exemplo")||title.toLowerCase(Locale.ROOT).contains("exemplo")||body.startsWith("Modelo inicial")||body.startsWith("Área destinada")||body.startsWith("Área dedicada"))return;
   for(String k:List.of("subtitulo","efeito","aplicacao","destaques","drop","resultado","ingredientes","grade","tags"))if(o.has(k))body+=" | "+k+": "+o.get(k);
-  list.add(new Entry(title,body.substring(0,Math.min(1200,body.length())),source));
+  list.add(new Entry(title,body.substring(0,Math.min(16000,body.length())),source));
  }
  void load(){try{Entry[] a=new Gson().fromJson(Files.readString(root.resolve("wiki-cache.json")),Entry[].class);entries=List.of(a);status="Cache local";}catch(Exception ignored){}}
  synchronized void sync(){
@@ -41,7 +41,7 @@ final class Wiki {
    for(String t:TYPES){
     String url="https://firestore.googleapis.com/v1/projects/ethercraft-378c3/databases/(default)/documents/wiki/"+t+"/entries";
     try{var docs=JsonParser.parseString(read(url+"?pageSize=300")).getAsJsonObject();var merged=new JsonArray();int pages=0;while(true){if(docs.has("documents"))for(var d:docs.getAsJsonArray("documents"))merged.add(d);if(!docs.has("nextPageToken"))break;if(++pages>=20)throw new java.io.IOException("Limite de páginas");docs=JsonParser.parseString(read(url+"?pageSize=300&pageToken="+java.net.URLEncoder.encode(docs.get("nextPageToken").getAsString(),java.nio.charset.StandardCharsets.UTF_8))).getAsJsonObject();}docs.add("documents",merged);
-     if(docs.has("documents")){for(var d:docs.getAsJsonArray("documents")){var o=fields(d.getAsJsonObject().getAsJsonObject("fields"));add(all,o,t,"https://mrserluiz.github.io/EtherCraft/pages/wiki/"+t+".html");}live++;continue;}
+     if(docs.has("documents")){for(var d:docs.getAsJsonArray("documents")){var o=fields(d.getAsJsonObject().getAsJsonObject("fields"));add(all,o,t,"https://mrserluiz.github.io/EtherCraft/pages/wiki/"+t+".html"+(str(o,"id").matches("[a-zA-Z0-9_-]+")?"#"+str(o,"id"):""));}live++;continue;}
     }catch(Exception e){var previous=entries.stream().filter(x->x.source().contains("/"+t+".")).toList();if(!previous.isEmpty()){all.addAll(previous);continue;}}
     String raw="https://raw.githubusercontent.com/mrserluiz/EtherCraft/main/data/wiki/"+t+".json";
     for(var e:JsonParser.parseString(read(raw)).getAsJsonArray())add(all,e.getAsJsonObject(),t,"https://github.com/mrserluiz/EtherCraft/blob/main/data/wiki/"+t+".json");

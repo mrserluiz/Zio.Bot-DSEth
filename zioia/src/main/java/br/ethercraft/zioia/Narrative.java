@@ -19,14 +19,21 @@ final class Narrative {
  for(var e:entries){if(!valid(e))continue;String title=norm(e.title());int score=n.contains(" "+title+" ")?100:0;var tw=words(e.title());var bw=words(e.body());for(String x:w){if(tw.contains(x))score+=4;else if(bw.contains(x))score+=2;}if(title.equals("derrubada de arvores")&&w.contains("arvore")&&(w.contains("derrubar")||w.contains("inteira")))score+=12;if(title.equals("cavalo companheiro")&&w.contains("cavalo"))score+=5;if(title.equals("mineracao em veia")&&(w.contains("veinminer")||w.contains("veio")))score+=8;if(score>max){second=max;max=score;best=e;}else second=Math.max(second,score);}
  return max>=8&&max>second?best:null;}
  static boolean beverage(String q){return norm(q).matches(".*\\b(bebidas?|barris|barril|envelhec[a-z]*|cervejas?|vinhos?|destil[a-z]*|ferment[a-z]*)\\b.*");}
- static String grounded(String q,List<Wiki.Entry> entries){
-  if(beverage(q)){
-   String n=norm(q);var matches=entries.stream().filter(Narrative::valid).filter(e->norm(e.title()).length()>5&&n.contains(norm(e.title()))&&norm(e.body()).contains("barril")).toList();
-   if(matches.size()==1)return matches.get(0).body().split(" \\| ",2)[0];
-   if(n.matches(".*\\b(envelhec[a-z]*|barril|barris)\\b.*")&&entries.stream().anyMatch(e->norm(e.body()).contains("envelheca")&&norm(e.body()).contains("barril")))return "O envelhecimento é feito em barris de madeira. Qual bebida você está preparando?";
-   if(matches.size()>1)return "Qual variante da bebida você está preparando?";
-  }
+ static Wiki.Entry recipe(String q,List<Wiki.Entry> entries){
+  String n=" "+norm(q)+" ";var matches=entries.stream().filter(Narrative::valid).filter(e->norm(e.body()).contains("barril")||norm(e.body()).contains("destil")).filter(e->n.contains(" "+norm(e.title())+" ")).filter(e->!norm(e.title()).contains("taverna")&&!norm(e.title()).contains("envelhecimento")).toList();
+  return matches.size()==1?matches.get(0):null;
+ }
+ static String grounded(String q,List<Wiki.Entry> entries){return grounded(q,entries,"");}
+ static String grounded(String q,List<Wiki.Entry> entries,String previous){
+  String n=norm(q);var selected=recipe(q,entries);
+  if(selected==null&&n.matches("^(e |ela |ele |quanto |precisa |qual |como ).*")&&!n.matches(".*\\b(cavalo|arvore|mineracao|magia|minecraft)\\b.*")&&n.matches(".*\\b(destil[a-z]*|envelhec[a-z]*|barril|prepar[a-z]*|retir[a-z]*|tempo|madeira|minutos)\\b.*"))selected=recipe(previous,entries);
+  if(n.matches(".*\\b(obsidiana)\\b.*")&&beverage(n))return "Não! Use um barril de madeira apropriado à receita.";
+  if(n.matches(".*\\b(barril|barris)\\b.*")&&n.matches(".*\\b(constru[a-z]*|mont[a-z]*|cri[a-z]*|fabric[a-z]*|ativ[a-z]*)\\b.*"))return "O barril de envelhecimento é uma estrutura de madeira identificada por uma placa Barrel. Ainda preciso confirmar o formato exato aceito no reino.";
+  if(n.matches(".*\\b(retir[a-z]*|tir[a-z]*|peg[a-z]*)\\b.*")&&n.matches(".*\\b(barril|bebida|frascos?)\\b.*"))return "Abra o barril e retire os frascos quando completar o tempo da receita. "+(selected==null?"Qual bebida você preparou?":answer(selected));
+  if(selected!=null)return answer(selected);
+  if(n.matches(".*\\b(barril|barris|envelhec[a-z]*)\\b.*"))return "Guarde os frascos no barril de madeira indicado na receita. Cada dia do jogo equivale a um ano de envelhecimento; retire no prazo indicado. Qual bebida você está preparando?";
   return null;
  }
+ static String concise(String s){String t=s.trim();if(t.isEmpty())return "Não consegui formular uma resposta, aventureiro.";var m=java.util.regex.Pattern.compile("[.!?](?:\\s|$)").matcher(t);int count=0;while(m.find())if(++count==2)return t.substring(0,m.end()).trim();if(t.length()>280){int end=t.lastIndexOf(' ',280);return t.substring(0,end>0?end:280)+"…";}return t;}
  static String answer(Wiki.Entry e){return answers.getOrDefault(norm(e.title()),e.body().split(" \\| ",2)[0].replaceAll("(?i)\\bsistema de\\s+","").replaceAll("(?i)\\bplugin\\b","").trim());}
 }

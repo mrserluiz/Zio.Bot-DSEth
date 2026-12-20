@@ -72,11 +72,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
   facts.clear();facts.put("quem e voce","Sou a Zio! Uma aventureira sempre disposta a ajudar.");
   facts.put("ip bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
   facts.put("como entrar pelo bedrock","Bedrock: enx-cirion-13.enx.host, porta 10091.");
-  getConfig().addDefault("site.primary-url","https://ethercraftmc.web.app");
-  getConfig().addDefault("site.fallback-url","https://mrserluiz.github.io/EtherCraft");
-  getConfig().addDefault("site.fallback-enabled",true);
-  getConfig().options().copyDefaults(true);saveConfig();
-  facts.put("site",getConfig().getString("site.primary-url")+"/");
+  facts.put("site",getConfig().getString("site.primary-url","https://ethercraftmc.web.app")+"/");
   Path file=getDataFolder().toPath().resolve("knowledge.properties");
   try{if(!Files.exists(file))Files.writeString(file,"# Pergunta=Resposta oficial. Use perguntas normalizadas sem acentos.\\n".replace("\\n","\n"),java.nio.charset.StandardCharsets.UTF_8);
    var props=new java.util.Properties();try(var reader=Files.newBufferedReader(file)){props.load(reader);}
@@ -104,6 +100,9 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
  @Override public void onEnable(){
   worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"ZioIA-inference");t.setDaemon(true);return t;});
   getDataFolder().mkdirs();
+  getConfig().addDefault("site.primary-url","https://ethercraftmc.web.app");
+  getConfig().addDefault("site.fallback-url","https://mrserluiz.github.io/EtherCraft");
+  getConfig().addDefault("site.fallback-enabled",true);
   getConfig().addDefault("personality","Você é uma aventureira do EtherCraft. Responda em português em até duas frases.");
   getConfig().addDefault("memory.persist",false);
   getConfig().addDefault("events.debug-enabled",false);
@@ -124,7 +123,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
 
   rescue=new Rescue(this);getServer().getPluginManager().registerEvents(this,this);
   personality=getConfig().getString("personality");persist=getConfig().getBoolean("memory.persist");
-  wiki=new Wiki(getDataFolder().toPath(),getConfig().getString("site.primary-url"),getConfig().getString("site.fallback-url"),getConfig().getBoolean("site.fallback-enabled"));wiki.load();loadFacts();
+  wiki=new Wiki(getDataFolder().toPath(),getConfig().getString("site.primary-url"),getConfig().getString("site.fallback-url","https://mrserluiz.github.io/EtherCraft"),getConfig().getBoolean("site.fallback-enabled",true));wiki.load();loadFacts();
   knowledge=new PrivateKnowledge(getDataFolder().toPath());
   getServer().getScheduler().runTaskTimer(this,this::syncPrivate,20L,6000L);
   getServer().getServicesManager().register(Engine.class,this,this,org.bukkit.plugin.ServicePriority.Normal);
@@ -186,11 +185,12 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
      String user=sender instanceof org.bukkit.entity.Player player?player.getUniqueId().toString():sender.getName();
      boolean bench=sub.equals("benchmark");
      boolean local=sender instanceof org.bukkit.entity.Player lp && localDispatch.contains(lp.getUniqueId());
-     String direct=bench?null:knowledge.answer(key);
+     String direct=bench?null:Intent.universe(key);
+     if(direct==null&&!bench)direct=knowledge.answer(key);
      if(direct==null)direct=facts.get(key);
      if(direct==null&&!bench)direct=Intent.identity(key)?facts.get("quem e voce"):null;
      if(!bench&&direct!=null){rulesHits++;bounded(history,user,prompt+" / "+direct);sender.sendMessage(reply(direct));break;}
-     String grounded=bench?null:Narrative.grounded(key,wiki.entries);
+     String grounded=bench?null:Narrative.grounded(key,wiki.entries,recall(user));
      if(grounded!=null){rulesHits++;remember(user,prompt+" / "+grounded);sender.sendMessage(reply(grounded));break;}
      Wiki.Entry article=bench?null:findArticle(key);
      if(article!=null){rulesHits++;String answer=narrative(article);remember(user,prompt+" / "+answer);sender.sendMessage(reply(answer));break;}
@@ -214,7 +214,7 @@ public final class Engine extends JavaPlugin implements org.bukkit.event.Listene
        if(closing||!enabled){p.destroyForcibly();throw new IllegalStateException();}
        if(!p.waitFor(90,TimeUnit.SECONDS)){p.destroyForcibly();result="Tempo limite excedido.";}else if(p.exitValue()!=0){result="Motor retornou código "+p.exitValue();try(var in=Files.newInputStream(err)){getLogger().warning("Motor de inferência retornou erro.");}}else{try(var in=Files.newInputStream(out)){result=new String(in.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();}result=result.replace("[end of text]","").replace("<|eot_id|>","").replace("<|end_of_text|>","").trim();if(result.isBlank())result="Resposta vazia.";}
       }catch(Exception e){result="Falha de inferência: "+e;getLogger().warning(result);}finally{if(p!=null&&p.isAlive())p.destroyForcibly();process=null;busy.set(false);if(out!=null)try{Files.deleteIfExists(out);}catch(Exception ignored){}if(err!=null)try{Files.deleteIfExists(err);}catch(Exception ignored){}}
-      String answer=bench?result:result.split("(?i)\\n|Pergunta:|Jogador:|Zio:",2)[0].trim();
+      String answer=bench?result:Narrative.concise(result.split("(?i)\\n|Pergunta:|Jogador:|Zio:",2)[0]);
       String msg=result+" | "+((System.nanoTime()-start)/1000000)+" ms";if(!closing)try{getServer().getScheduler().runTask(this,()->{thinking.cancel();if(local && sender instanceof org.bukkit.entity.Player lp && !nearNpc(lp)){lp.sendActionBar(net.kyori.adventure.text.Component.empty());return;}if(sender instanceof org.bukkit.entity.Player recipient && recipient.isOnline())recipient.sendActionBar(net.kyori.adventure.text.Component.empty());if(!bench&&!answer.startsWith("Falha")&&!answer.startsWith("Motor")&&!answer.startsWith("Tempo")&&!answer.equals("Resposta vazia.")){remember(user,(prompt+" / "+answer).substring(0,Math.min(500,(prompt+" / "+answer).length())));if(previous.isEmpty()&&!contextSensitive(prompt))bounded(cache,prompt,answer);}sender.sendMessage(bench?msg:reply(answer.startsWith("Falha")||answer.startsWith("Motor")||answer.startsWith("Tempo")||answer.equals("Resposta vazia.")?"Não consigo conversar agora, aventureiro.":answer)); });}catch(RuntimeException ignored){}
      });
     }

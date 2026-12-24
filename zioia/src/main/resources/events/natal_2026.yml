@@ -4,10 +4,11 @@ event:
   boxes: ["ethermoveis:presente_02", "ethermoveis:presente_03", "ethermoveis:presente_04"]
   name: "Natal 2026"
   enabled: false
+  approved-after-lab: false
   timezone: America/Sao_Paulo
   schedule:
     delivery-start: "2026-12-25T00:00:00"
-    delivery-end: "2026-12-31T00:00:00"
+    delivery-end: "2027-01-02T00:00:00"
   delivery:
     regions:
       - id: arvore_armenia

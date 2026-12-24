@@ -106,7 +106,7 @@ final class EventService implements Listener {
     @EventHandler public void quit(PlayerQuitEvent e){retrying.remove(e.getPlayer().getUniqueId());}
 
     // Independent, ephemeral visual rehearsal. Never creates GiftRecords or inventory items.
-    private record MockBox(LabBatch.Parcel parcel, org.bukkit.entity.ItemDisplay model,
+    private record MockBox(UUID owner, int slot, LabBatch.Parcel parcel, org.bukkit.entity.ItemDisplay model,
                            org.bukkit.entity.Interaction hit) {
         void remove(){hit.remove();model.remove();}
     }
@@ -129,12 +129,18 @@ final class EventService implements Listener {
             && !e.phase(Instant.now()).equals("delivery") && p.isOnline()
             && p.hasPermission("zioia.admin") && GuardianBook.authenticated(p);
     }
-    private String startBatch(Player p,EventEngine.Event e,List<LabBatch.Parcel> plan){
+    private String startBatch(Player p,EventEngine.Event e,List<LabBatch.Parcel> plan,List<GuardianBook.Identity> recipients) throws Exception{
         if(!allowed(p,e)||batchOwner!=null)return "Simulação indisponível.";
         batchOwner=p.getUniqueId();
         totalBoxes=plan.size();
         try {
+            var boxes=new ArrayList<org.bukkit.inventory.ItemStack>();
+            for(int i=0;i<3;i++)boxes.add(ZioEvents.build(p,e.box(i)));
+            int pending=0;
             for(var parcel:plan){
+                var recipient=recipients.get(parcel.player()-1);
+                int slot=mockBoxes.size()%3;
+                if(slot==0 && recipient.uuid()==null)pending++;
                 var loc=delivery.free(e);
                 if(loc==null){
                     int count=mockBoxes.size();
@@ -144,8 +150,8 @@ final class EventService implements Listener {
                 var model=loc.getWorld().spawn(loc.clone().add(0,.45,0),org.bukkit.entity.ItemDisplay.class,d->{
                     d.setPersistent(false);
                     d.setInvulnerable(true);
-                    d.setItemStack(new org.bukkit.inventory.ItemStack(org.bukkit.Material.CHEST));
-                    d.setCustomName("§b[LAB] #"+parcel.player()+" · "+parcel.item());
+                    d.setItemStack(boxes.get(slot).clone());
+                    d.setCustomName("§b[LAB] Presente para "+recipient.nick()+" · "+(slot+1)+"/3");
                     d.setCustomNameVisible(true);
                 });
                 try {
@@ -154,7 +160,7 @@ final class EventService implements Listener {
                         h.setInteractionWidth(.85f);
                         h.setInteractionHeight(.9f);
                     });
-                    mockBoxes.put(hit.getUniqueId(),new MockBox(parcel,model,hit));
+                    mockBoxes.put(hit.getUniqueId(),new MockBox(recipient.uuid(),slot,parcel,model,hit));
                 } catch(RuntimeException ex){model.remove();throw ex;}
             }
             long end=System.currentTimeMillis()+600000;
@@ -165,7 +171,7 @@ final class EventService implements Listener {
                     if(p.isOnline())p.sendMessage("Zio Labs: simulação encerrada e caixas removidas.");
                 }
             },20L,20L);
-            return "Zio Labs: "+totalBoxes+" caixas simuladas por até 10 min. Clique direito para testar a retirada.";
+            return "Zio Labs: "+totalBoxes+" caixas por até 10 min. Apenas o destinatário pode retirar. Sem vínculo: "+pending+".";
         } catch(RuntimeException ex){clearBatch();throw ex;}
     }
     @EventHandler public void collectMock(org.bukkit.event.player.PlayerInteractEntityEvent ev){
@@ -174,10 +180,15 @@ final class EventService implements Listener {
         if(b==null)return;
         ev.setCancelled(true);
         Player p=ev.getPlayer();
-        if(!p.getUniqueId().equals(batchOwner)||!allowed(p,events.all().get("natal_2026")))return;
+        var admin=Bukkit.getPlayer(batchOwner);
+        if(admin==null||!allowed(admin,events.all().get("natal_2026")))return;
+        if(!GuardianBook.authenticated(p)||!p.getUniqueId().equals(b.owner())){
+            p.sendMessage("Zio Labs: retirada exclusiva do destinatário verificado.");
+            return;
+        }
         mockBoxes.remove(key);
         b.remove();
-        p.sendMessage("LAB #"+b.parcel().player()+" · "+b.parcel().item()+" · retirada simulada "+
+        p.sendMessage("LAB "+(b.slot()+1)+"/3 · "+b.parcel().item()+" · retirada simulada "+
             (totalBoxes-mockBoxes.size())+"/"+totalBoxes);
         if(mockBoxes.isEmpty())clearBatch();
     }
@@ -199,13 +210,24 @@ final class EventService implements Listener {
         loadingBatch=true;
         submit(p,()->{
             var pairs=new HashMap<String,String>();
+            var names=new TreeMap<String,String>();
             for(var row:db.list("eventos/"+e.source()+"/participantes")){
                 String target=row.text("sorteadoUid");
+                names.put(row.id(),row.text("nick").strip());
                 pairs.put(row.id(),row.id().equals(target)&&"zio".equals(row.text("parNatal"))?"@zio":target);
             }
             List<LabBatch.Parcel> plan;
             try{plan=LabBatch.plan(pairs);}catch(IllegalArgumentException ex){return ex.getMessage();}
-            return main(()->startBatch(p,e,plan));
+            var recipients=new ArrayList<GuardianBook.Identity>();
+            var owners=new HashSet<UUID>();
+            for(var entry:names.entrySet()){
+                var identity=book.verified(db,entry.getKey(),false);
+                if(identity==null)identity=new GuardianBook.Identity(null,entry.getValue());
+                else if(!owners.add(identity.uuid()))return "UUID repetida. Confira os vínculos.";
+                if(identity.nick().isBlank()||identity.nick().matches("(?s).*[§\\p{Cntrl}].*"))return "Nick inválido.";
+                recipients.add(identity);
+            }
+            return main(()->startBatch(p,e,plan,recipients));
         },()->loadingBatch=false);
         return true;
     }

@@ -341,12 +341,12 @@ final class EventService implements Listener {
         if(nextImport.getOrDefault(e.id(),0L)>now)return;
         String root="eventos/"+e.source();
         var event=db.get(root);
-        if(!event.yes("sorteado"))return;
+        if(!event.yes("sorteado")||Instant.now().isBefore(e.start()))return;
         var rows=db.list(root+"/participantes");
         var enrolled=new HashSet<String>();var targets=new HashSet<String>();
         for(var row:rows){
             enrolled.add(row.id());
-            if(!targets.add(Portal.key(row.text("sorteadoUid")))||row.id().equals(row.text("sorteadoUid")))throw new IllegalArgumentException();
+            if(!targets.add(Portal.key(row.text("sorteadoUid")))||row.id().equals(row.text("sorteadoUid"))!="zio".equals(row.text("parNatal")))throw new IllegalArgumentException();
         }
         if(!targets.equals(enrolled))throw new IllegalArgumentException();
         for(var row:rows){
@@ -357,15 +357,20 @@ final class EventService implements Listener {
                 if(!badge.exists())db.commit(badge.put("event",e.name(),"state","RESERVED"));
                 sent.put(path,badge.exists()?badge.text("state"):"RESERVED");
             }
-            if(!row.yes("finalizado")&&Instant.now().isBefore(e.start()))continue;
-            String item=row.yes("finalizado")?row.text("escolha"):"PICARETA";
-            String title=row.text("item").strip(),lore=row.text("mensagem").strip();
-            var order=new GiftRecord.Order(e.id(),"",uid,0,false,e.item(item),
-                title.isEmpty()?"Picareta de Natal 26":title,
-                lore.isEmpty()?"Desejamos muitas felicidades, "+row.text("sorteadoNick")+", que seu Natal seja incrível.":lore,e.box(0));
-            if(!reserve(order))continue;
             var verified=book.verified(db,uid,false);
-            main(()->{if(events.all().get(e.id())==e)delivery.accept(order,verified);return true;});
+            for(int i=0;i<3;i++){
+                String suffix=i==0?"":String.valueOf(i+1);
+                String choice=row.text("escolha"+suffix);
+                boolean fallback=choice.isBlank()||"zio".equals(row.text("parNatal"));
+                if(fallback)choice=row.text("reservaNatal"+suffix);
+                String title=fallback?"":row.text("item"+suffix).strip();
+                String lore=fallback?"":row.text("mensagem"+suffix).strip();
+                var order=new GiftRecord.Order(e.id(),"",uid,i,false,e.item(choice),
+                    title.isEmpty()?"Natal 2026 · "+choice:title,
+                    lore.isEmpty()?"Feliz Natal! Com carinho, EtherCraft.":lore,e.box(i));
+                if(!reserve(order))continue;
+                main(()->{if(events.all().get(e.id())==e)delivery.accept(order,verified);return true;});
+            }
         }
         nextImport.put(e.id(),now+300000);
     }
@@ -373,7 +378,13 @@ final class EventService implements Listener {
         var updates=main(()->{
             var result=new HashMap<String,String>();
             for(var r:delivery.records.values())if(!r.order.lab()&&admitted.contains(r.order.id()))
-                result.put("eventRewards/"+r.order.uid()+"/entries/"+r.order.event(),r.state.name());
+                {
+                    String path="eventRewards/"+r.order.uid()+"/entries/"+r.order.event();
+                    result.put(path,"RESERVED");
+                    var group=delivery.records.values().stream().filter(g->!g.order.lab()&&g.order.uid().equals(r.order.uid())
+                        &&g.order.event().equals(r.order.event())&&admitted.contains(g.order.id())).toList();
+                    if(group.size()==3 && group.stream().allMatch(g->g.state==r.state))result.put(path,r.state.name());
+                }
             return result;
         });
         for(var entry:updates.entrySet()){

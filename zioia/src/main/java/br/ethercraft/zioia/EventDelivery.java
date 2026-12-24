@@ -68,7 +68,7 @@ final class EventDelivery {
         r.freshUntil=order.lab()?System.currentTimeMillis()+90000:Long.MAX_VALUE;
         return r;
     }
-    private Location free(EventEngine.Event e){
+    Location free(EventEngine.Event e){
         var areas=new ArrayList<>(e.regions());Collections.shuffle(areas);
         for(var area:areas){
             World w=Bukkit.getWorld(area.world());

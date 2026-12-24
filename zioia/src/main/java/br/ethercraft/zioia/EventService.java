@@ -67,7 +67,7 @@ final class EventService implements Listener {
         });
         p.getCommand("ativar").setTabCompleter((s,c,l,a)->List.of());
     }
-    void stop(){stopped=true;io.shutdownNow();delivery.shutdown();}
+    void stop(){stopped=true;clearBatch();io.shutdownNow();delivery.shutdown();}
     private boolean debug(){return plugin.getConfig().getBoolean("events.debug-enabled",false);}
     private <T> T main(Callable<T> op)throws Exception{
         if(stopped)throw new InterruptedException();
@@ -105,7 +105,113 @@ final class EventService implements Listener {
     }
     @EventHandler public void quit(PlayerQuitEvent e){retrying.remove(e.getPlayer().getUniqueId());}
 
+    // Independent, ephemeral visual rehearsal. Never creates GiftRecords or inventory items.
+    private record MockBox(LabBatch.Parcel parcel, org.bukkit.entity.ItemDisplay model,
+                           org.bukkit.entity.Interaction hit) {
+        void remove(){hit.remove();model.remove();}
+    }
+    private final Map<UUID,MockBox> mockBoxes=new LinkedHashMap<>();
+    private UUID batchOwner;
+    private int totalBoxes;
+    private org.bukkit.scheduler.BukkitTask expiry;
+    private boolean loadingBatch;
+
+    private void clearBatch(){
+        if(expiry!=null)expiry.cancel();
+        expiry=null;
+        mockBoxes.values().forEach(MockBox::remove);
+        mockBoxes.clear();
+        batchOwner=null;
+        totalBoxes=0;
+    }
+    private boolean allowed(Player p,EventEngine.Event e){
+        return !stopped && debug() && e!=null && e.simulate() && events.all().get("natal_2026")==e
+            && !e.phase(Instant.now()).equals("delivery") && p.isOnline()
+            && p.hasPermission("zioia.admin") && GuardianBook.authenticated(p);
+    }
+    private String startBatch(Player p,EventEngine.Event e,List<LabBatch.Parcel> plan){
+        if(!allowed(p,e)||batchOwner!=null)return "Simulação indisponível.";
+        batchOwner=p.getUniqueId();
+        totalBoxes=plan.size();
+        try {
+            for(var parcel:plan){
+                var loc=delivery.free(e);
+                if(loc==null){
+                    int count=mockBoxes.size();
+                    clearBatch();
+                    return "Só encontrei "+count+" de "+plan.size()+" posições livres. Lote revertido.";
+                }
+                var model=loc.getWorld().spawn(loc.clone().add(0,.45,0),org.bukkit.entity.ItemDisplay.class,d->{
+                    d.setPersistent(false);
+                    d.setInvulnerable(true);
+                    d.setItemStack(new org.bukkit.inventory.ItemStack(org.bukkit.Material.CHEST));
+                    d.setCustomName("§b[LAB] #"+parcel.player()+" · "+parcel.item());
+                    d.setCustomNameVisible(true);
+                });
+                try {
+                    var hit=loc.getWorld().spawn(loc,org.bukkit.entity.Interaction.class,h->{
+                        h.setPersistent(false);
+                        h.setInteractionWidth(.85f);
+                        h.setInteractionHeight(.9f);
+                    });
+                    mockBoxes.put(hit.getUniqueId(),new MockBox(parcel,model,hit));
+                } catch(RuntimeException ex){model.remove();throw ex;}
+            }
+            long end=System.currentTimeMillis()+600000;
+            expiry=Bukkit.getScheduler().runTaskTimer(plugin,()->{
+                if(System.currentTimeMillis()>=end||!allowed(p,e)||
+                    mockBoxes.values().stream().anyMatch(b->!b.model().isValid()||!b.hit().isValid())){
+                    clearBatch();
+                    if(p.isOnline())p.sendMessage("Zio Labs: simulação encerrada e caixas removidas.");
+                }
+            },20L,20L);
+            return "Zio Labs: "+totalBoxes+" caixas simuladas por até 10 min. Clique direito para testar a retirada.";
+        } catch(RuntimeException ex){clearBatch();throw ex;}
+    }
+    @EventHandler public void collectMock(org.bukkit.event.player.PlayerInteractEntityEvent ev){
+        UUID key=ev.getRightClicked().getUniqueId();
+        MockBox b=mockBoxes.get(key);
+        if(b==null)return;
+        ev.setCancelled(true);
+        Player p=ev.getPlayer();
+        if(!p.getUniqueId().equals(batchOwner)||!allowed(p,events.all().get("natal_2026")))return;
+        mockBoxes.remove(key);
+        b.remove();
+        p.sendMessage("LAB #"+b.parcel().player()+" · "+b.parcel().item()+" · retirada simulada "+
+            (totalBoxes-mockBoxes.size())+"/"+totalBoxes);
+        if(mockBoxes.isEmpty())clearBatch();
+    }
+    private boolean batchCommand(CommandSender sender,String[] args){
+        if(!(sender instanceof Player p)||!sender.hasPermission("zioia.admin")||!GuardianBook.authenticated(p))return true;
+        String action=args.length==3?args[2]:"status";
+        if(action.equals("limpar")){
+            if(loadingBatch){p.sendMessage("Aguarde a leitura dos inscritos.");return true;}
+            clearBatch();p.sendMessage("Simulação coletiva limpa.");return true;
+        }
+        if(!action.equals("iniciar")){
+            p.sendMessage(loadingBatch?"Consultando inscritos…":"Zio Labs: "+mockBoxes.size()+"/"+totalBoxes+" na árvore. lote iniciar | limpar");
+            return true;
+        }
+        var e=events.all().get("natal_2026");
+        if(!allowed(p,e)||loadingBatch||batchOwner!=null||!"amigo-secreto-2026".equals(e.source())){
+            p.sendMessage("Confira o modo de teste, a janela oficial e se já existe lote ativo.");return true;
+        }
+        loadingBatch=true;
+        submit(p,()->{
+            var pairs=new HashMap<String,String>();
+            for(var row:db.list("eventos/"+e.source()+"/participantes")){
+                String target=row.text("sorteadoUid");
+                pairs.put(row.id(),row.id().equals(target)&&"zio".equals(row.text("parNatal"))?"@zio":target);
+            }
+            List<LabBatch.Parcel> plan;
+            try{plan=LabBatch.plan(pairs);}catch(IllegalArgumentException ex){return ex.getMessage();}
+            return main(()->startBatch(p,e,plan));
+        },()->loadingBatch=false);
+        return true;
+    }
+
     boolean command(CommandSender sender,String[] args){
+        if(args.length>=2 && "lote".equals(args[1]))return batchCommand(sender,args);
         if(args.length!=2)return false;
         String action=args[1];
         if(action.equals("portal")){

@@ -62,7 +62,7 @@ final class EventEngine {
    String source=Portal.key(y.getString("event.source",id.equals("natal_2026")?"amigo-secreto-2026":id));
    if(items.isEmpty()||boxes.isEmpty()||next.values().stream().anyMatch(e->source.equals(e.source())))throw new IllegalArgumentException("Invalid source or catalog");
    boolean fallback=y.getBoolean("event.fallback.enabled",true);
-   next.put(id,new Event(id,y.getString("event.name",id),y.getBoolean("event.enabled"),start,end,List.copyOf(regions),
+   next.put(id,new Event(id,y.getString("event.name",id),y.getBoolean("event.enabled") && (!id.equals("natal_2026") || y.getBoolean("event.approved-after-lab",false)),start,end,List.copyOf(regions),
     source,Map.copyOf(items),List.copyOf(boxes),fallback&&y.getBoolean("event.fallback.deliver-on-login",true),
     fallback&&y.getBoolean("event.fallback.retry-on-chest-open",true),fallback&&y.getBoolean("event.fallback.collect-unclaimed",true),
     y.getBoolean("event.debug.allow-date-simulation",true)));
